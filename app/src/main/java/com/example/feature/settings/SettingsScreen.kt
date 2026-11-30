@@ -33,12 +33,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -69,6 +71,9 @@ import com.example.app.DefaultApps
 import com.example.app.DefaultRole
 import com.example.app.DefaultStatus
 import com.example.app.copyPlainTextToClipboard
+import com.example.core.common.AppLockAuthenticator
+import com.example.core.common.AppLockStateHolder
+import com.example.core.common.AppLockTimeout
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.userTitle
@@ -175,6 +180,9 @@ data class FarSettings(
     val albumSort: AlbumSort = AlbumSort.Pinned,
     val pinnedFolders: List<PinnedFolderShortcut> = emptyList(),
     val diskCacheMb: Int = com.example.core.common.FarCacheManager.DEFAULT_DISK_CACHE_MB,
+    val appLockEnabled: Boolean = false,
+    val appLockTimeoutSec: Int = AppLockTimeout.Immediate.seconds,
+    val lockHideRecents: Boolean = true,
 )
 
 class SettingsStore(private val ctx: Context) {
@@ -199,6 +207,9 @@ class SettingsStore(private val ctx: Context) {
         val albumSort = stringPreferencesKey("albumSort")
         val pinnedFolders = stringPreferencesKey("pinnedFolders")
         val diskCacheMb = intPreferencesKey("diskCacheMb")
+        val appLockEnabled = booleanPreferencesKey("appLockEnabled")
+        val appLockTimeoutSec = intPreferencesKey("appLockTimeoutSec")
+        val lockHideRecents = booleanPreferencesKey("lockHideRecents")
     }
 
     val flow: Flow<FarSettings> = ctx.store.data
@@ -233,6 +244,9 @@ class SettingsStore(private val ctx: Context) {
                     p[K.albumSort] = s.albumSort.name
                     p[K.pinnedFolders] = encodePinned(s.pinnedFolders)
                     p[K.diskCacheMb] = com.example.core.common.FarCacheManager.sanitizeDiskCacheMb(s.diskCacheMb)
+                    p[K.appLockEnabled] = s.appLockEnabled
+                    p[K.appLockTimeoutSec] = s.appLockTimeoutSec
+                    p[K.lockHideRecents] = s.lockHideRecents
                 }
             }
         ) {
@@ -264,6 +278,9 @@ class SettingsStore(private val ctx: Context) {
         diskCacheMb = com.example.core.common.FarCacheManager.sanitizeDiskCacheMb(
             p[K.diskCacheMb] ?: com.example.core.common.FarCacheManager.DEFAULT_DISK_CACHE_MB
         ),
+        appLockEnabled = p[K.appLockEnabled] ?: false,
+        appLockTimeoutSec = p[K.appLockTimeoutSec] ?: AppLockTimeout.Immediate.seconds,
+        lockHideRecents = p[K.lockHideRecents] ?: true,
     )
 
     private fun encodePinned(list: List<PinnedFolderShortcut>): String {
@@ -334,6 +351,8 @@ fun SettingsScreen(
     var diagStatus by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var diagPreviewText by remember { mutableStateOf<String?>(null) }
     var settingsQuery by remember { mutableStateOf("") }
+    var appLockStatus by remember { mutableStateOf<String?>(null) }
+    var appLockNoCredential by remember { mutableStateOf(false) }
     val lastCrash = remember(diagRefresh) { LocalDiagnostics.readLastCrash(ctx) }
     val lastDbRecovery = remember(diagRefresh) { DbRecoveryEngine.loadLastReport(ctx) }
     val diagEvents = remember(diagRefresh) { LocalDiagnostics.readEvents(ctx) }
@@ -351,11 +370,11 @@ fun SettingsScreen(
     val showLanguage = matchesSetting("language", "english", "urdu", "rtl", "locale")
     val showPhotos = matchesSetting("photos", "memories", "resume", "video", "exif", "gps", "strip", "access")
     val showCamera = matchesSetting("camera", "grid", "level", "mirror", "selfie", "volume", "shutter")
-    val showPrivacy = matchesSetting("privacy", "data", "ocr", "text", "biometric", "pin", "storage", "backup", "export", "import", "cache", "export library data")
+    val showPrivacy = matchesSetting("privacy", "data", "ocr", "text", "app lock", "lock", "biometric", "fingerprint", "security", "hidden", "storage", "backup", "export", "import", "cache", "export library data")
     val showActivity = matchesSetting("activity", "history", "operations", "batch", "resize", "rename", "collage", "pdf", "transfer")
     val showDiagnostics = matchesSetting("diagnostics", "recovery", "logs", "crash", "report", "database")
     val showQuarantine = quarantineItems.isNotEmpty() && matchesSetting("quarantine", "unreadable", "corrupt", "skip")
-    val showAbout = matchesSetting("about", "offline", "keystore", "internet", "version")
+    val showAbout = matchesSetting("about", "offline", "privacy", "app lock", "internet", "version")
     val anyVisible = showRecovery || showDefaults || showAppearance || showLanguage || showPhotos ||
         showCamera || showPrivacy || showActivity || showDiagnostics || showQuarantine || showAbout
 
@@ -590,6 +609,91 @@ fun SettingsScreen(
         if (showPrivacy) {
         item {
             Section(stringResource(R.string.settings_privacy_data)) {
+                Toggle(
+                    label = stringResource(R.string.settings_app_lock_toggle),
+                    value = s.appLockEnabled,
+                    switchModifier = Modifier.testTag("settings_app_lock_toggle"),
+                ) { targetEnabled ->
+                    val hostActivity = ctx as? FragmentActivity
+                    if (hostActivity == null) {
+                        appLockStatus = ctx.getString(R.string.app_lock_unavailable)
+                    } else {
+                        val title = ctx.getString(
+                            if (targetEnabled) R.string.app_lock_enable_title else R.string.app_lock_disable_title
+                        )
+                        val subtitle = ctx.getString(
+                            if (targetEnabled) R.string.app_lock_enable_subtitle else R.string.app_lock_disable_subtitle
+                        )
+                        AppLockAuthenticator.authenticate(
+                            activity = hostActivity,
+                            title = title,
+                            subtitle = subtitle,
+                            onSuccess = {
+                                appLockNoCredential = false
+                                if (targetEnabled) {
+                                    AppLockStateHolder.onSettingEnabled()
+                                    onChange { it.copy(appLockEnabled = true) }
+                                    appLockStatus = ctx.getString(R.string.settings_app_lock_enabled_msg)
+                                } else {
+                                    AppLockStateHolder.onSettingDisabled()
+                                    onChange { it.copy(appLockEnabled = false) }
+                                    appLockStatus = ctx.getString(R.string.settings_app_lock_disabled_msg)
+                                }
+                            },
+                            onError = { _, message, noCred ->
+                                appLockNoCredential = noCred
+                                appLockStatus = message
+                            },
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.settings_app_lock_subtitle),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                appLockStatus?.let { statusMsg ->
+                    Text(
+                        statusMsg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (appLockNoCredential) MaterialTheme.colorScheme.error else semantic.info,
+                    )
+                }
+                if (appLockNoCredential) {
+                    OutlinedButton(
+                        onClick = { AppLockAuthenticator.openDeviceSecuritySettings(ctx) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.app_lock_open_security_settings))
+                    }
+                }
+                if (s.appLockEnabled) {
+                    Text(
+                        stringResource(R.string.settings_app_lock_timeout_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(AppLockTimeout.entries) { _, option ->
+                            FarFilterPill(
+                                label = stringResource(option.labelRes),
+                                selected = s.appLockTimeoutSec == option.seconds,
+                                onClick = { onChange { it.copy(appLockTimeoutSec = option.seconds) } },
+                                modifier = Modifier.testTag("settings_app_lock_timeout_${option.seconds}"),
+                            )
+                        }
+                    }
+                    Toggle(
+                        label = stringResource(R.string.settings_app_lock_hide_recents),
+                        value = s.lockHideRecents,
+                        switchModifier = Modifier.testTag("settings_app_lock_hide_recents"),
+                    ) { v -> onChange { it.copy(lockHideRecents = v) } }
+                }
+                Text(
+                    stringResource(R.string.settings_hidden_folders_note),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Toggle("Find text in photos (on-device OCR)", s.ocrEnabled) { v -> onChange { it.copy(ocrEnabled = v) } }
                 Text(
                     "$ocrCount photos currently indexed offline in Room.",
@@ -865,9 +969,14 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(
+    label: String,
+    value: Boolean,
+    switchModifier: Modifier = Modifier,
+    onChange: (Boolean) -> Unit,
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
-        Switch(value, onChange)
+        Switch(value, onChange, modifier = switchModifier)
     }
 }

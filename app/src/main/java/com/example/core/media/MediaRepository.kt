@@ -480,7 +480,7 @@ class GalleryViewModel(
         Params(f.copy(excludedPaths = ex), s, d, z, n)
     }
 
-    val items: Flow<PagingData<GalleryItem>> = queryTrigger
+    private val baseItems: Flow<PagingData<GalleryItem>> = queryTrigger
         .flatMapLatest { p ->
             repo.pager(p.filter, p.sort, p.desc).map { page ->
                 page.map<MediaRow, GalleryItem> { it.toItem(emptySet()) }.withHeaders(p.zoom, p.sort)
@@ -488,6 +488,18 @@ class GalleryViewModel(
         }
         .catch { emit(PagingData.empty()) }
         .cachedIn(viewModelScope)
+
+    val items: Flow<PagingData<GalleryItem>> = combine(baseItems, favoriteIds) { page, favs ->
+        page.map { item ->
+            if (item is GalleryItem.Media) item.copy(isFavorite = item.id in favs) else item
+        }
+    }.cachedIn(viewModelScope)
+
+    init {
+        viewModelScope.launch {
+            MediaScanner.mutations.collect { refreshNonce.value++ }
+        }
+    }
 
     private data class Params(val filter: MediaFilter, val sort: SortKey, val desc: Boolean, val zoom: LibraryZoom, val nonce: Int)
 

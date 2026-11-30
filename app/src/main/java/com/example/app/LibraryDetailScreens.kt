@@ -646,7 +646,10 @@ fun FilesTab(
     LaunchedEffect(Unit) {
         fvm.events.collect { e ->
             when (e) {
-                FilesEvent.PickFolder -> folderPicker.launch(null)
+                FilesEvent.PickFolder -> {
+                    com.example.core.common.AppLockStateHolder.suppressNextBackgroundLock()
+                    folderPicker.launch(null)
+                }
                 is FilesEvent.PreviewFile -> previewing = Triple(e.uri, e.mime, e.name)
                 is FilesEvent.OpenGalleryMedia -> onOpenMedia(e.uri, e.name, e.isVideo)
                 is FilesEvent.OpenFile -> runCatching {

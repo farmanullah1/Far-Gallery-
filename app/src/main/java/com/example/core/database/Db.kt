@@ -415,7 +415,7 @@ interface OperationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(o: OperationRecord)
 
-    @Query("UPDATE operation SET status = 'Interrupted', updatedAt = :now WHERE status IN ('Queued','Running')")
+    @Query("UPDATE operation SET status = 'Interrupted', updatedAt = :now WHERE status IN ('Queued','Running','Paused')")
     suspend fun markInterrupted(now: Long)
 
     @Query("SELECT * FROM operation WHERE status = 'Interrupted'")
@@ -442,8 +442,14 @@ interface OperationItemDao {
     @Query("UPDATE operation_item SET status = :status, destUri = :destUri, errorCode = :errorCode, updatedAt = :now WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String, destUri: String?, errorCode: String?, now: Long)
 
+    @Query("UPDATE operation_item SET status = 'PENDING', errorCode = NULL, updatedAt = :now WHERE operationId = :opId AND status = 'FAILED'")
+    suspend fun resetFailedToPending(opId: String, now: Long)
+
     @Query("DELETE FROM operation_item WHERE operationId = :opId")
     suspend fun clearForOperation(opId: String)
+
+    @Query("DELETE FROM operation_item")
+    suspend fun clearAll()
 }
 
 @Dao

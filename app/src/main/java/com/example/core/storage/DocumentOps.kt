@@ -241,6 +241,14 @@ class DocumentOps(private val r: ContentResolver) {
                 if (policy == Collision.Rename) {
                     targetName = uniqueName(existing, item.name)
                 } else if (policy == Collision.Replace) {
+                    val sourceReadable = item.isDir || runCatching {
+                        r.openInputStream(docUri(srcTree, item.docId))?.use { true } ?: false
+                    }.getOrDefault(false)
+                    if (!sourceReadable) {
+                        failed += item.name to FarError.Io("unreadable source before replace")
+                        onItemResult(item, false, null, "FG-IO")
+                        continue
+                    }
                     (list(dstTree, dstParentDocId) as? FarResult.Ok)?.value
                         ?.firstOrNull { it.name == item.name }
                         ?.let { delete(dstTree, it.docId) }
@@ -334,6 +342,8 @@ class DocumentOps(private val r: ContentResolver) {
             } ?: -1L
             if (f.size != null && got >= 0 && got != f.size) throw java.io.IOException("size mismatch")
             if (f.size != null && f.size > 0 && totalWritten != f.size) throw java.io.IOException("short copy")
+            val verifiedOpen = r.openInputStream(dstDocUri)?.use { true } ?: false
+            if (!verifiedOpen) throw java.io.IOException("destination unreadable after write")
             dstDocUri.toString()
         }
         if (res is FarResult.Err) delete(dstTree, newId)
@@ -353,11 +363,17 @@ class DocumentOps(private val r: ContentResolver) {
         val newDir = (create(dstTree, parent, Document.MIME_TYPE_DIR, name) as? FarResult.Ok)?.value
             ?: return FarResult.Err(FarError.Io())
         val kids = (list(srcTree, d.docId) as? FarResult.Ok)?.value
-            ?: return FarResult.Err(FarError.ProviderUnavailable())
+        if (kids == null) {
+            delete(dstTree, newDir)
+            return FarResult.Err(FarError.ProviderUnavailable())
+        }
         for (k in kids) {
             val r = if (k.isDir) copyDir(srcTree, k, dstTree, newDir, k.name, depth + 1, paused)
             else copyFile(srcTree, k, dstTree, newDir, k.name, paused)
-            if (r is FarResult.Err) return r
+            if (r is FarResult.Err) {
+                delete(dstTree, newDir)
+                return r
+            }
         }
         return FarResult.Ok(docUri(dstTree, newDir).toString())
     }

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,7 @@ import coil.ImageLoaderFactory
 import com.example.app.FarApp
 import com.example.app.IncomingRoute
 import com.example.app.IntentRouter
+import com.example.core.common.AppLockStateHolder
 import com.example.core.common.CrashLoopTracker
 import com.example.core.common.FarCacheManager
 import com.example.core.common.IncomingMediaResolver
@@ -30,7 +32,6 @@ import com.example.core.common.LocalDiagnostics
 import com.example.core.database.FarDatabase
 import com.example.feature.settings.FarSettings
 import com.example.feature.settings.SettingsStore
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -41,9 +42,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
 
 class FarApplication : Application(), ImageLoaderFactory {
     private val appExceptionHandler = CoroutineExceptionHandler { _, e ->
@@ -54,6 +55,11 @@ class FarApplication : Application(), ImageLoaderFactory {
     }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
     private val startMs = System.currentTimeMillis()
+    @Volatile
+    private var appLockEnabled: Boolean = false
+    @Volatile
+    private var appLockTimeoutSec: Int = 0
+    private var startedActivities: Int = 0
 
     private fun isRobolectric(): Boolean =
         Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
@@ -80,6 +86,41 @@ class FarApplication : Application(), ImageLoaderFactory {
             )
         }
         installCrashNote()
+        registerActivityLifecycleCallbacks(
+            object : ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+                override fun onActivityStarted(activity: Activity) {
+                    val returningFromBackground = startedActivities == 0
+                    startedActivities++
+                    if (returningFromBackground && !activity.isChangingConfigurations) {
+                        AppLockStateHolder.onForegroundEntered(appLockEnabled, appLockTimeoutSec)
+                    }
+                }
+
+                override fun onActivityResumed(activity: Activity) = Unit
+                override fun onActivityPaused(activity: Activity) = Unit
+
+                override fun onActivityStopped(activity: Activity) {
+                    startedActivities = (startedActivities - 1).coerceAtLeast(0)
+                    if (startedActivities == 0) {
+                        AppLockStateHolder.onBackgroundEntered(activity.isChangingConfigurations)
+                    }
+                }
+
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            }
+        )
+        appScope.launch {
+            SettingsStore(this@FarApplication).flow
+                .catch { emit(FarSettings()) }
+                .collect { s ->
+                    appLockEnabled = s.appLockEnabled
+                    appLockTimeoutSec = s.appLockTimeoutSec
+                    AppLockStateHolder.syncSettingsLoaded(s.appLockEnabled)
+                }
+        }
         appScope.launch {
             runCatching {
                 cacheDir.listFiles { f -> f.isFile && f.name.startsWith("trim_") && f.name.endsWith(".mp4") }

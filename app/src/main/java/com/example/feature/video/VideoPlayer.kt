@@ -404,6 +404,7 @@ object FrameGrabber {
                 val outStream = r.openOutputStream(out) ?: throw java.io.IOException("output stream unavailable")
                 outStream.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                 r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                com.example.core.media.MediaScanner.notifyMediaChanged()
             } catch (e: Exception) {
                 r.delete(out, null, null)
                 throw e
@@ -480,6 +481,11 @@ object VideoTrimmer {
                     val outStream = r.openOutputStream(out) ?: throw java.io.IOException("output stream unavailable")
                     tmp.inputStream().use { i -> outStream.use { i.copyTo(it) } }
                     r.update(out, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                    val verified = runCatching {
+                        r.openAssetFileDescriptor(out, "r")?.use { it.length != 0L } ?: false
+                    }.getOrDefault(false)
+                    if (!verified) throw java.io.IOException("trimmed output unreadable")
+                    com.example.core.media.MediaScanner.notifyMediaChanged()
                 } catch (e: Exception) {
                     r.delete(out, null, null)
                     throw e

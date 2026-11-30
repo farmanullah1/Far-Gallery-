@@ -74,15 +74,60 @@ class CameraActivity : AppCompatActivity() {
             }
         }
         setContent {
-            FarTheme(forceDarkSystemBars = true) {
-                CameraHost(
-                    vm = vm,
-                    onClose = {
-                        if (request != null) IntentResults.cancel(this) else finish()
+            val settingsStore = remember { com.example.feature.settings.SettingsStore(this) }
+            val settings by settingsStore.flow.collectAsState(initial = null)
+            val lockEnabled = settings?.appLockEnabled ?: false
+            val hideRecents = settings?.lockHideRecents ?: true
+            val locked by com.example.core.common.AppLockStateHolder.locked.collectAsState()
+            val authMessage by com.example.core.common.AppLockStateHolder.authMessage.collectAsState()
+            val noCredential by com.example.core.common.AppLockStateHolder.noCredential.collectAsState()
+
+            LaunchedEffect(settings?.appLockEnabled) {
+                settings?.let { com.example.core.common.AppLockStateHolder.syncSettingsLoaded(it.appLockEnabled) }
+            }
+
+            com.example.core.common.SyncWindowSecureFlag(
+                activity = this,
+                secure = lockEnabled && (locked || hideRecents),
+            )
+
+            val launchAuth: () -> Unit = {
+                com.example.core.common.AppLockAuthenticator.authenticate(
+                    activity = this,
+                    title = getString(R.string.app_lock_prompt_title),
+                    subtitle = getString(R.string.app_lock_prompt_subtitle),
+                    onSuccess = { com.example.core.common.AppLockStateHolder.onUnlocked() },
+                    onError = { _, msg, noCred ->
+                        com.example.core.common.AppLockStateHolder.setAuthFailure(msg, noCred)
                     },
-                    onOpenLast = ::openInGallery,
-                    onEditLastScan = ::openEditInGallery,
                 )
+            }
+
+            FarTheme(forceDarkSystemBars = true) {
+                if (settings == null) {
+                    Box(Modifier.fillMaxSize().background(Color.Black))
+                } else {
+                    Box(Modifier.fillMaxSize()) {
+                        CameraHost(
+                            vm = vm,
+                            onClose = {
+                                if (request != null) IntentResults.cancel(this@CameraActivity) else finish()
+                            },
+                            onOpenLast = ::openInGallery,
+                            onEditLastScan = ::openEditInGallery,
+                        )
+                        com.example.core.common.AppLockGateOverlay(
+                            enabled = lockEnabled,
+                            locked = locked,
+                            authMessage = authMessage,
+                            noCredential = noCredential,
+                            onUnlockRequested = launchAuth,
+                            onOpenSecuritySettings = {
+                                com.example.core.common.AppLockAuthenticator.openDeviceSecuritySettings(this@CameraActivity)
+                            },
+                        )
+                    }
+                }
             }
         }
     }

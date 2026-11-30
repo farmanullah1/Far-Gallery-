@@ -243,6 +243,8 @@ fun RecoveryBanner(
     actionLabel: String,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null,
 ) {
     val semantic = LocalSemanticColors.current
@@ -254,7 +256,7 @@ fun RecoveryBanner(
                 .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
                 .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 Modifier
@@ -265,7 +267,7 @@ fun RecoveryBanner(
             ) {
                 Icon(icon, null, Modifier.size(18.dp), tint = semantic.warning)
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.labelMedium,
@@ -280,6 +282,14 @@ fun RecoveryBanner(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (secondaryActionLabel != null && onSecondaryAction != null) {
+                TextButton(
+                    onClick = onSecondaryAction,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(secondaryActionLabel, maxLines = 1)
+                }
             }
             TextButton(
                 onClick = onAction,

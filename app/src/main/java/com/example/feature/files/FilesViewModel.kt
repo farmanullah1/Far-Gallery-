@@ -22,17 +22,17 @@ import com.example.core.common.resolveTitle
 import com.example.core.common.safeParseMediaUri
 import com.example.core.common.userSummary
 import com.example.core.common.userTitle
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.example.core.database.FarDatabase
 import com.example.core.database.FileFavorite
 import com.example.core.database.FolderGrant
-import com.example.core.database.OperationItemEntity
 import com.example.core.storage.Checksums
 import com.example.core.storage.Collision
 import com.example.core.storage.DocEntry
 import com.example.core.storage.DocumentOps
 import com.example.core.storage.ExposedDocumentsStore
 import com.example.core.storage.FileTransferWorker
-import com.example.core.storage.OpEvent
 import com.example.core.storage.SearchHit
 import com.example.core.storage.TransferQueueController
 import com.example.feature.settings.PinnedFolderShortcut
@@ -58,7 +58,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
-import java.util.UUID
 
 sealed interface FilesEvent {
     data class PreviewFile(val uri: Uri, val mime: String, val name: String) : FilesEvent
@@ -100,6 +99,8 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     private var recursiveHits: List<SearchHit> = emptyList()
     private var clip: Clip? = null
     private var opJob: Job? = null
+    private var transferObserverJob: Job? = null
+    private var activeTransferOpId: String? = null
     private var searchJob: Job? = null
     private val exposedTrees = MutableStateFlow(
         ExposedDocumentsStore.listExposed(app).map { it.treeUri }.toSet()
@@ -142,6 +143,26 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                     if (_ui.value.selectedPlaceId == "starred") publishStarred()
                     else if (tree != null && !(_ui.value.searchSubfolders && _ui.value.searchQuery.isNotBlank())) publish()
                 }
+        }
+        viewModelScope.launch {
+            TransferQueueController.transfersChanged.collect {
+                if (_ui.value.selectedPlaceId == "starred") publishStarred()
+                else if (tree != null) load()
+            }
+        }
+        viewModelScope.launch {
+            val wmFlow = runCatching {
+                WorkManager.getInstance(ctx).getWorkInfosByTagFlow(FileTransferWorker.WORK_TAG)
+            }.getOrNull() ?: return@launch
+            wmFlow.catch { }.collect { infos ->
+                val active = infos.firstOrNull { !it.state.isFinished } ?: return@collect
+                val opId = active.progress.getString(FileTransferWorker.KEY_OP_ID)
+                if (!opId.isNullOrBlank() && activeTransferOpId == null) {
+                    val isMove = active.progress.getBoolean(FileTransferWorker.KEY_MOVE, false)
+                    activeTransferOpId = opId
+                    observeTransferWork(opId, isMove)
+                }
+            }
         }
     }
 
@@ -780,77 +801,104 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         if (stack.isEmpty()) return
         TransferQueueController.setPaused(false)
         opJob?.cancel()
-        opJob = viewModelScope.launch {
+        viewModelScope.launch {
             val parent = stack.last().first
-            val opId = UUID.randomUUID().toString()
-            val now = System.currentTimeMillis()
-            val queued = c.items.map { item ->
-                OperationItemEntity(
-                    operationId = opId,
-                    sourceUri = ops.docUri(c.tree, item.docId).toString(),
-                    status = FileTransferWorker.STATUS_PENDING,
-                    updatedAt = now,
+            val totalCount = c.items.size.coerceAtLeast(1)
+            _operation.value = OperationUi(
+                title = if (c.move) "Moving" else "Copying",
+                currentItem = c.items.firstOrNull()?.name,
+                done = 0,
+                total = totalCount,
+                canPause = true,
+                paused = false,
+            )
+            val opId = withContext(Dispatchers.IO) {
+                FileTransferWorker.enqueue(
+                    ctx = ctx,
+                    db = db,
+                    srcTree = c.tree,
+                    dstTree = dst,
+                    srcParentDocId = c.srcParentDocId,
+                    dstParentDocId = parent,
+                    items = c.items,
+                    move = c.move,
+                    policy = policy,
                 )
             }
-            withContext(Dispatchers.IO) { db.operationItems().upsertAll(queued) }
-            val savedRows = withContext(Dispatchers.IO) { db.operationItems().forOperation(opId) }
-            val rowBySource = savedRows.associateBy { it.sourceUri }
+            activeTransferOpId = opId
+            observeTransferWork(opId, c.move)
+        }
+    }
 
-            ops.transfer(
-                srcTree = c.tree,
-                items = c.items,
-                dstTree = dst,
-                dstParentDocId = parent,
-                move = c.move,
-                policy = policy,
-                srcParentDocId = c.srcParentDocId,
-                paused = TransferQueueController.paused,
-                onItemResult = { entry, ok, destStr, errCode ->
-                    val srcUri = ops.docUri(c.tree, entry.docId).toString()
-                    val rowId = rowBySource[srcUri]?.id
-                    if (rowId != null) {
-                        viewModelScope.launch(Dispatchers.IO) {
-                            db.operationItems().updateStatus(
-                                id = rowId,
-                                status = if (ok) FileTransferWorker.STATUS_DONE else FileTransferWorker.STATUS_FAILED,
-                                destUri = destStr,
-                                errorCode = errCode,
-                                now = System.currentTimeMillis(),
-                            )
-                        }
+    private fun observeTransferWork(opId: String, isMove: Boolean) {
+        transferObserverJob?.cancel()
+        transferObserverJob = viewModelScope.launch {
+            val flow = runCatching {
+                WorkManager.getInstance(ctx).getWorkInfosForUniqueWorkFlow(FileTransferWorker.uniqueWorkName(opId))
+            }.getOrNull() ?: return@launch
+            flow.catch { }.collect { list ->
+                val info = list.firstOrNull() ?: return@collect
+                when (info.state) {
+                    WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED -> {
+                        val done = info.progress.getInt(FileTransferWorker.KEY_DONE, 0)
+                        val total = info.progress.getInt(FileTransferWorker.KEY_TOTAL, _operation.value?.total ?: 1).coerceAtLeast(1)
+                        val current = info.progress.getString(FileTransferWorker.KEY_CURRENT) ?: _operation.value?.currentItem
+                        _operation.value = OperationUi(
+                            title = if (isMove) "Moving" else "Copying",
+                            currentItem = current,
+                            done = done,
+                            total = total,
+                            canPause = true,
+                            paused = TransferQueueController.paused.value,
+                        )
                     }
-                },
-            ).collect { ev ->
-                when (ev) {
-                    is OpEvent.Progress -> _operation.value = OperationUi(
-                        title = if (c.move) "Moving" else "Copying",
-                        currentItem = ev.current,
-                        done = ev.done,
-                        total = ev.total,
-                        canPause = true,
-                        paused = TransferQueueController.paused.value,
-                    )
-                    is OpEvent.Finished -> {
+                    WorkInfo.State.SUCCEEDED -> {
                         TransferQueueController.setPaused(false)
                         _operation.value = null
-                        if (c.move && ev.failed.isEmpty()) clip = null
+                        if (activeTransferOpId == opId) activeTransferOpId = null
+                        val done = info.outputData.getInt(FileTransferWorker.KEY_DONE, 0)
+                        val skipped = info.outputData.getInt(FileTransferWorker.KEY_SKIPPED, 0)
+                        val failed = info.outputData.getInt(FileTransferWorker.KEY_FAILED, 0)
+                        if (isMove && failed == 0) clip = null
                         _events.tryEmit(
                             FilesEvent.Message(
                                 buildString {
-                                    append("${ev.done} done")
-                                    if (ev.skipped.isNotEmpty()) append(", ${ev.skipped.size} skipped")
-                                    if (ev.failed.isNotEmpty()) append(", ${ev.failed.size} failed (originals kept)")
+                                    append("$done done")
+                                    if (skipped > 0) append(", $skipped skipped")
+                                    if (failed > 0) append(", $failed failed (originals kept)")
                                 }
                             )
                         )
                         load()
+                        transferObserverJob?.cancel()
                     }
-                    is OpEvent.Aborted -> {
+                    WorkInfo.State.FAILED -> {
                         TransferQueueController.setPaused(false)
                         _operation.value = null
-                        LocalDiagnostics.recordEvent(ctx, ev.error.code, "files_transfer", ev.error.resolveTitle(ctx))
-                        _events.tryEmit(FilesEvent.Message(ev.error.resolveSummary(ctx)))
+                        if (activeTransferOpId == opId) activeTransferOpId = null
+                        val done = info.outputData.getInt(FileTransferWorker.KEY_DONE, 0)
+                        val skipped = info.outputData.getInt(FileTransferWorker.KEY_SKIPPED, 0)
+                        val failed = info.outputData.getInt(FileTransferWorker.KEY_FAILED, 0)
+                        val errCode = info.outputData.getString(FileTransferWorker.KEY_ERROR_CODE)
+                        _events.tryEmit(
+                            FilesEvent.Message(
+                                buildString {
+                                    append("$done done")
+                                    if (skipped > 0) append(", $skipped skipped")
+                                    if (failed > 0) append(", $failed failed (originals kept)")
+                                    if (!errCode.isNullOrBlank()) append(" [$errCode]")
+                                }
+                            )
+                        )
                         load()
+                        transferObserverJob?.cancel()
+                    }
+                    WorkInfo.State.CANCELLED -> {
+                        TransferQueueController.setPaused(false)
+                        _operation.value = null
+                        if (activeTransferOpId == opId) activeTransferOpId = null
+                        load()
+                        transferObserverJob?.cancel()
                     }
                 }
             }
@@ -864,6 +912,12 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     }
 
     fun cancelOperation() {
+        val opId = activeTransferOpId
+        activeTransferOpId = null
+        transferObserverJob?.cancel()
+        if (opId != null) {
+            runCatching { FileTransferWorker.cancel(ctx, opId) }
+        }
         TransferQueueController.setPaused(false)
         opJob?.cancel()
         _operation.value = null

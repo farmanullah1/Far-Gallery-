@@ -16,7 +16,11 @@ import com.example.core.database.ScanCheckpointEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ScanSummary(
     val syncedCount: Int,
@@ -29,6 +33,17 @@ data class ScanSummary(
  */
 object MediaScanner {
     const val SCOPE_MEDIA_STORE = "media_store"
+
+    private val _mutations = MutableSharedFlow<Long>(extraBufferCapacity = 16)
+    val mutations: SharedFlow<Long> = _mutations.asSharedFlow()
+    private val pendingRefresh = AtomicBoolean(false)
+
+    fun notifyMediaChanged() {
+        pendingRefresh.set(true)
+        _mutations.tryEmit(System.currentTimeMillis())
+    }
+
+    fun consumePendingRefresh(): Boolean = pendingRefresh.getAndSet(false)
 
     suspend fun syncIncremental(
         ctx: Context,
@@ -142,7 +157,9 @@ object MediaScanner {
                 )
             }
         }.also { res ->
-            if (res is FarResult.Err) {
+            if (res is FarResult.Ok) {
+                notifyMediaChanged()
+            } else if (res is FarResult.Err) {
                 LocalDiagnostics.recordBreadcrumb(ctx, "scanner", "mark_captured_by_far", res.error.code)
             }
         }

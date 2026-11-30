@@ -85,7 +85,7 @@
     <string name="language_system">System default</string>
     <string name="language_en">English</string>
     <string name="language_ur">اردو (Urdu)</string>
-    <string name="about_offline_note">Far Gallery works completely offline and needs no account. This build has no internet permission and keeps your Private Vault encrypted locally with Android Keystore.</string>
+    <string name="about_offline_note">Far Gallery works completely offline and needs no account. This build has no internet permission, keeps OCR and metadata local, and supports biometric/device App Lock.</string>
 
     <!-- Viewer, Compare & Histogram -->
     <string name="viewer_compare">Compare</string>
@@ -443,58 +443,43 @@
     <string name="photos_sub_albums">Albums</string>
     <string name="photos_sub_search">Search</string>
 
-    <!-- Private Vault & Identity Documents -->
-    <string name="collection_vault">Private Vault</string>
-    <string name="vault_title">Private Vault</string>
-    <string name="vault_settings_button">Open Private Vault &amp; IDs</string>
-    <string name="vault_settings_subtitle">Hardware-encrypted media and identity documents protected by PIN and biometrics.</string>
-    <string name="vault_lock_now">Lock vault</string>
-    <string name="vault_setup_title">Create Vault PIN</string>
-    <string name="vault_setup_confirm_title">Confirm Vault PIN</string>
-    <string name="vault_setup_body">Choose a 4 to 8 digit PIN to encrypt access to your Private Vault and Identity Documents.</string>
-    <string name="vault_unlock_title">Unlock Private Vault</string>
-    <string name="vault_unlock_body">Enter your PIN or use biometrics to view encrypted items.</string>
-    <string name="vault_use_biometrics">Use biometrics</string>
-    <string name="vault_use_pin">Use PIN</string>
-    <string name="vault_pin_mismatch">PINs did not match. Try again.</string>
-    <string name="vault_pin_wrong">Incorrect PIN (%1$d failed attempts)</string>
-    <string name="vault_pin_cooldown">Too many attempts. Try again in %1$ds.</string>
-    <string name="vault_tab_media">Private Media</string>
-    <string name="vault_tab_ids">Identity Docs</string>
-    <string name="vault_import_media">Import photos or videos</string>
-    <string name="vault_media_empty_title">Vault is empty</string>
-    <string name="vault_media_empty_body">Import sensitive photos or videos here. Encrypted files are hidden from gallery search, OCR, and backups.</string>
-    <string name="vault_ids_empty_title">No identity documents</string>
-    <string name="vault_ids_empty_body">Store encrypted copies and expiry dates for passports, IDs, licenses, and insurance cards.</string>
-    <string name="vault_add_id">Add ID document</string>
-    <string name="vault_edit_id">Edit ID document</string>
-    <string name="vault_export_gallery">Export back to Gallery</string>
-    <string name="vault_exported_ok">Exported decrypted copy to Gallery</string>
-    <string name="vault_remove_originals_title">Remove originals from Gallery?</string>
-    <string name="vault_remove_originals_body">%1$d item(s) encrypted in Private Vault. Do you want Android to delete the original unencrypted copies from your device gallery?</string>
-    <string name="vault_keep_originals">Keep originals</string>
-    <string name="vault_delete_originals">Delete originals</string>
-    <string name="vault_delete_item_title">Delete from Private Vault?</string>
-    <string name="vault_delete_item_body">This permanently removes the encrypted file from Far Gallery.</string>
-    <string name="vault_security_settings">Vault security</string>
-    <string name="vault_biometric_toggle">Unlock with fingerprint / face</string>
-    <string name="vault_change_pin">Change Vault PIN</string>
-    <string name="vault_pin_changed">Vault PIN updated</string>
-    <string name="vault_doc_type">Document type</string>
-    <string name="vault_doc_title_label">Document title</string>
-    <string name="vault_doc_holder_label">Full name</string>
-    <string name="vault_doc_number_label">Document number</string>
-    <string name="vault_doc_issuer_label">Issuing authority</string>
-    <string name="vault_doc_expiry_label">Expiry date (YYYY-MM-DD, optional)</string>
-    <string name="vault_doc_notes_label">Private notes (optional)</string>
-    <string name="vault_doc_front_photo">Front photo</string>
-    <string name="vault_doc_back_photo">Back photo</string>
-    <string name="vault_doc_attached">Attached</string>
-    <string name="vault_doc_expired">Expired %1$dd ago</string>
-    <string name="vault_doc_expiring">Expires in %1$dd</string>
-    <string name="vault_doc_valid">Valid (%1$dd left)</string>
-    <string name="vault_doc_copy_number">Copy number</string>
-    <string name="vault_doc_copied">Document number copied</string>
+    <!-- App Lock & Privacy Controls -->
+    <string name="settings_app_lock_toggle">Lock Far Gallery</string>
+    <string name="settings_app_lock_subtitle">Require fingerprint, face, or device PIN when opening or returning to Far Gallery.</string>
+    <string name="settings_app_lock_enabled_msg">App Lock enabled</string>
+    <string name="settings_app_lock_disabled_msg">App Lock disabled</string>
+    <string name="settings_app_lock_timeout_label">Re-lock after leaving app</string>
+    <string name="settings_app_lock_hide_recents">Hide screen in Recents while protected</string>
+    <string name="settings_hidden_folders_note">Hidden Folders hide items from the main gallery timeline only; files remain unencrypted on device storage.</string>
+    <string name="app_lock_timeout_immediate">Immediately</string>
+    <string name="app_lock_timeout_30s">30 seconds</string>
+    <string name="app_lock_timeout_1m">1 minute</string>
+    <string name="app_lock_timeout_5m">5 minutes</string>
+    <string name="app_lock_prompt_title">Far Gallery is locked</string>
+    <string name="app_lock_prompt_subtitle">Verify with fingerprint, face, or device screen lock to continue.</string>
+    <string name="app_lock_locked_subtitle">Unlock to view your photos, camera, and files.</string>
+    <string name="app_lock_unlock_action">Unlock</string>
+    <string name="app_lock_enable_title">Enable App Lock</string>
+    <string name="app_lock_enable_subtitle">Confirm with fingerprint, face, or device PIN to lock Far Gallery.</string>
+    <string name="app_lock_disable_title">Disable App Lock</string>
+    <string name="app_lock_disable_subtitle">Verify your identity before turning off App Lock.</string>
+    <string name="app_lock_no_credential">Set up a device screen lock (PIN, pattern, or biometric) in Android Security Settings first.</string>
+    <string name="app_lock_unavailable">Device biometric or screen-lock verification is unavailable right now.</string>
+    <string name="app_lock_cancelled">Verification cancelled.</string>
+    <string name="app_lock_open_security_settings">Open Security Settings</string>
+
+    <!-- Durable File Transfers & Recovery -->
+    <string name="transfer_partial_title">%1$s finished with failures</string>
+    <string name="transfer_failed_title">%1$s failed</string>
+    <string name="transfer_interrupted_title">%1$s stopped unexpectedly</string>
+    <string name="transfer_attention_body">%1$d of %2$d completed.</string>
+    <string name="transfer_resume">Resume</string>
+    <string name="transfer_retry_failed">Retry failed</string>
+    <string name="transfer_details">Details</string>
+    <string name="transfer_details_title">%1$s details</string>
+    <string name="transfer_no_failed_items">No pending or failed items remain for this transfer.</string>
+    <string name="transfer_resumed_toast">Transfer queued in background</string>
+    <string name="transfer_resume_unavailable">This transfer cannot be resumed automatically.</string>
 
     <!-- Natural Search, Creation Studio, SHA-256 Verify, Settings Search & Activity -->
     <string name="search_parsed_summary">Understood: %1$s</string>
@@ -583,7 +568,7 @@
     <string name="storage_private_cache_note">Android isolates other apps\' private cache; review and trash only your own files here.</string>
     <string name="diagnostics_preview">Preview &amp; export</string>
     <string name="diagnostics_preview_title">Sanitized Diagnostics Preview</string>
-    <string name="diagnostics_preview_note">Local only — zero filenames, URIs, GPS coordinates, OCR text, or Vault data.</string>
+    <string name="diagnostics_preview_note">Local only — zero filenames, URIs, GPS coordinates, or OCR text.</string>
     <string name="diagnostics_save_local">Save .txt file</string>
     <string name="diagnostics_saved_local">Saved diagnostics report to Downloads/Far Gallery</string>
     <string name="diagnostics_save_failed">Couldn\'t save diagnostics file</string>

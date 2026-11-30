@@ -85,7 +85,7 @@
     <string name="language_system">سسٹم کی زبان</string>
     <string name="language_en">English</string>
     <string name="language_ur">اردو (RTL)</string>
-    <string name="about_offline_note">Far Gallery مکمل طور پر آف لائن اور بغیر اکاؤنٹ کے کام کرتا ہے۔ اس ورژن میں انٹرنیٹ کی کوئی اجازت نہیں اور آپ کا پرائیویٹ والٹ مقامی اینڈرائیڈ کی اسٹور سے انکرپٹ رہتا ہے۔</string>
+    <string name="about_offline_note">Far Gallery مکمل طور پر آف لائن اور بغیر اکاؤنٹ کے کام کرتا ہے۔ اس ورژن میں انٹرنیٹ کی کوئی اجازت نہیں، OCR اور میٹا ڈیٹا مقامی رہتے ہیں، اور ایپ لاک کی سہولت دستیاب ہے۔</string>
 
     <!-- Viewer, Compare & Histogram -->
     <string name="viewer_compare">موازنہ</string>
@@ -420,58 +420,43 @@
     <string name="photos_sub_albums">البمز</string>
     <string name="photos_sub_search">تلاش</string>
 
-    <!-- Private Vault & Identity Documents -->
-    <string name="collection_vault">پرائیویٹ والٹ</string>
-    <string name="vault_title">پرائیویٹ والٹ</string>
-    <string name="vault_settings_button">پرائیویٹ والٹ اور شناختی کارڈ کھولیں</string>
-    <string name="vault_settings_subtitle">PIN اور بائیومیٹرکس سے محفوظ ہارڈویئر انکرپٹڈ میڈیا اور دستاویزات۔</string>
-    <string name="vault_lock_now">والٹ لاک کریں</string>
-    <string name="vault_setup_title">والٹ PIN بنائیں</string>
-    <string name="vault_setup_confirm_title">والٹ PIN کی تصدیق کریں</string>
-    <string name="vault_setup_body">پرائیویٹ والٹ اور شناختی دستاویزات کو انکرپٹ رکھنے کے لیے 4 سے 8 ہندسوں کا PIN منتخب کریں۔</string>
-    <string name="vault_unlock_title">پرائیویٹ والٹ کھولیں</string>
-    <string name="vault_unlock_body">انکرپٹڈ فائلیں دیکھنے کے لیے PIN درج کریں یا بائیومیٹرکس استعمال کریں۔</string>
-    <string name="vault_use_biometrics">بائیومیٹرکس استعمال کریں</string>
-    <string name="vault_use_pin">PIN استعمال کریں</string>
-    <string name="vault_pin_mismatch">PIN میل نہیں کھاتا۔ دوبارہ کوشش کریں۔</string>
-    <string name="vault_pin_wrong">غلط PIN (%1$d ناکام کوششیں)</string>
-    <string name="vault_pin_cooldown">بہت زیادہ کوششیں۔ %1$d سیکنڈ بعد دوبارہ کوشش کریں۔</string>
-    <string name="vault_tab_media">پرائیویٹ میڈیا</string>
-    <string name="vault_tab_ids">شناختی دستاویزات</string>
-    <string name="vault_import_media">تصاویر یا ویڈیوز درآمد کریں</string>
-    <string name="vault_media_empty_title">والٹ خالی ہے</string>
-    <string name="vault_media_empty_body">حساس تصاویر یا ویڈیوز یہاں محفوظ کریں۔ انکرپٹڈ فائلیں گیلری تلاش، OCR اور بیک اپ سے پوشیدہ رہتی ہیں۔</string>
-    <string name="vault_ids_empty_title">کوئی شناختی دستاویز نہیں</string>
-    <string name="vault_ids_empty_body">پاسپورٹ، شناختی کارڈ، لائسنس اور انشورنس کارڈ کی انکرپٹڈ کاپیاں اور میعاد محفوظ رکھیں۔</string>
-    <string name="vault_add_id">شناختی دستاویز شامل کریں</string>
-    <string name="vault_edit_id">دستاویز میں ترمیم کریں</string>
-    <string name="vault_export_gallery">گیلری میں واپس برآمد کریں</string>
-    <string name="vault_exported_ok">ڈیکرپٹڈ کاپی گیلری میں محفوظ ہو گئی</string>
-    <string name="vault_remove_originals_title">اصل فائلیں گیلری سے ہٹائیں؟</string>
-    <string name="vault_remove_originals_body">%1$d آئٹمز پرائیویٹ والٹ میں انکرپٹ ہو گئے۔ کیا آپ گیلری سے غیر انکرپٹڈ اصل کاپیاں حذف کرنا چاہتے ہیں؟</string>
-    <string name="vault_keep_originals">اصل برقرار رکھیں</string>
-    <string name="vault_delete_originals">اصل حذف کریں</string>
-    <string name="vault_delete_item_title">پرائیویٹ والٹ سے حذف کریں؟</string>
-    <string name="vault_delete_item_body">یہ انکرپٹڈ فائل Far Gallery سے مستقل حذف کر دے گا۔</string>
-    <string name="vault_security_settings">والٹ سیکیورٹی</string>
-    <string name="vault_biometric_toggle">فنگرپرنٹ / چہرے سے کھولیں</string>
-    <string name="vault_change_pin">والٹ PIN تبدیل کریں</string>
-    <string name="vault_pin_changed">والٹ PIN اپ ڈیٹ ہو گیا</string>
-    <string name="vault_doc_type">دستاویز کی قسم</string>
-    <string name="vault_doc_title_label">دستاویز کا عنوان</string>
-    <string name="vault_doc_holder_label">پورا نام</string>
-    <string name="vault_doc_number_label">دستاویز نمبر</string>
-    <string name="vault_doc_issuer_label">جاری کنندہ ادارہ</string>
-    <string name="vault_doc_expiry_label">میعادِ اختتام (YYYY-MM-DD، اختیاری)</string>
-    <string name="vault_doc_notes_label">نجی نوٹس (اختیاری)</string>
-    <string name="vault_doc_front_photo">سامنے کی تصویر</string>
-    <string name="vault_doc_back_photo">پیچھے کی تصویر</string>
-    <string name="vault_doc_attached">منسلک</string>
-    <string name="vault_doc_expired">%1$d دن پہلے میعاد ختم</string>
-    <string name="vault_doc_expiring">%1$d دن میں میعاد ختم</string>
-    <string name="vault_doc_valid">مؤثر (%1$d دن باقی)</string>
-    <string name="vault_doc_copy_number">نمبر کاپی کریں</string>
-    <string name="vault_doc_copied">دستاویز نمبر کاپی ہو گیا</string>
+    <!-- App Lock & Privacy Controls -->
+    <string name="settings_app_lock_toggle">Far Gallery لاک کریں</string>
+    <string name="settings_app_lock_subtitle">ایپ کھولتے یا واپس آتے وقت فنگرپرنٹ، چہرہ یا ڈیوائس PIN درکار ہو۔</string>
+    <string name="settings_app_lock_enabled_msg">ایپ لاک فعال ہو گیا</string>
+    <string name="settings_app_lock_disabled_msg">ایپ لاک بند ہو گیا</string>
+    <string name="settings_app_lock_timeout_label">ایپ چھوڑنے کے بعد دوبارہ لاک</string>
+    <string name="settings_app_lock_hide_recents">محفوظ حالت میں Recents میں اسکرین چھپائیں</string>
+    <string name="settings_hidden_folders_note">پوشیدہ فولڈرز صرف مرکزی ٹائم لائن سے آئٹمز چھپاتے ہیں؛ فائلیں ڈیوائس اسٹوریج پر انکرپٹ نہیں ہوتیں۔</string>
+    <string name="app_lock_timeout_immediate">فوراً</string>
+    <string name="app_lock_timeout_30s">30 سیکنڈ</string>
+    <string name="app_lock_timeout_1m">1 منٹ</string>
+    <string name="app_lock_timeout_5m">5 منٹ</string>
+    <string name="app_lock_prompt_title">Far Gallery لاک ہے</string>
+    <string name="app_lock_prompt_subtitle">جاری رکھنے کے لیے فنگرپرنٹ، چہرہ یا ڈیوائس اسکرین لاک سے تصدیق کریں۔</string>
+    <string name="app_lock_locked_subtitle">اپنی تصاویر، کیمرہ اور فائلیں دیکھنے کے لیے ان لاک کریں۔</string>
+    <string name="app_lock_unlock_action">ان لاک کریں</string>
+    <string name="app_lock_enable_title">ایپ لاک فعال کریں</string>
+    <string name="app_lock_enable_subtitle">Far Gallery لاک کرنے کے لیے فنگرپرنٹ، چہرہ یا ڈیوائس PIN سے تصدیق کریں۔</string>
+    <string name="app_lock_disable_title">ایپ لاک بند کریں</string>
+    <string name="app_lock_disable_subtitle">ایپ لاک بند کرنے سے پہلے اپنی شناخت کی تصدیق کریں۔</string>
+    <string name="app_lock_no_credential">پہلے اینڈرائیڈ سیکیورٹی سیٹنگز میں ڈیوائس اسکرین لاک (PIN، پیٹرن یا بائیومیٹرک) سیٹ کریں۔</string>
+    <string name="app_lock_unavailable">اس وقت بائیومیٹرک یا اسکرین لاک تصدیق دستیاب نہیں ہے۔</string>
+    <string name="app_lock_cancelled">تصدیق منسوخ کر دی گئی۔</string>
+    <string name="app_lock_open_security_settings">سیکیورٹی سیٹنگز کھولیں</string>
+
+    <!-- Durable File Transfers & Recovery -->
+    <string name="transfer_partial_title">%1$s کچھ ناکامیوں کے ساتھ مکمل ہوا</string>
+    <string name="transfer_failed_title">%1$s ناکام ہو گیا</string>
+    <string name="transfer_interrupted_title">%1$s اچانک رک گیا</string>
+    <string name="transfer_attention_body">%2$d میں سے %1$d مکمل۔</string>
+    <string name="transfer_resume">دوبارہ جاری رکھیں</string>
+    <string name="transfer_retry_failed">ناکام دوبارہ کوشش کریں</string>
+    <string name="transfer_details">تفصیلات</string>
+    <string name="transfer_details_title">%1$s کی تفصیلات</string>
+    <string name="transfer_no_failed_items">اس منتقلی کے لیے کوئی باقی یا ناکام آئٹم نہیں۔</string>
+    <string name="transfer_resumed_toast">منتقلی پسِ منظر میں قطار میں لگ گئی</string>
+    <string name="transfer_resume_unavailable">یہ منتقلی خودکار طور پر دوبارہ شروع نہیں ہو سکتی۔</string>
 
     <!-- Natural Search, Creation Studio, SHA-256 Verify, Settings Search & Activity -->
     <string name="search_parsed_summary">سمجھے گئے فلٹرز: %1$s</string>
@@ -560,7 +545,7 @@
     <string name="storage_private_cache_note">اینڈرائیڈ دیگر ایپس کا نجی کیش الگ رکھتا ہے؛ یہاں صرف اپنی فائلیں دیکھ کر ٹریش کریں۔</string>
     <string name="diagnostics_preview">پیش نظارہ اور محفوظ</string>
     <string name="diagnostics_preview_title">محفوظ تشخیصی پیش نظارہ</string>
-    <string name="diagnostics_preview_note">صرف مقامی — کوئی فائل نام، URI، GPS، OCR متن یا والٹ ڈیٹا شامل نہیں۔</string>
+    <string name="diagnostics_preview_note">صرف مقامی — کوئی فائل نام، URI، GPS یا OCR متن شامل نہیں۔</string>
     <string name="diagnostics_save_local">فائل محفوظ کریں (.txt)</string>
     <string name="diagnostics_saved_local">تشخیصی رپورٹ Downloads/Far Gallery میں محفوظ ہو گئی</string>
     <string name="diagnostics_save_failed">تشخیصی فائل محفوظ نہ ہو سکی</string>

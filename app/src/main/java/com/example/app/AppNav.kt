@@ -61,7 +61,17 @@ import androidx.navigation.compose.rememberNavController
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
+import androidx.fragment.app.FragmentActivity
+import com.example.core.common.AppLockAuthenticator
+import com.example.core.common.AppLockGateOverlay
+import com.example.core.common.AppLockStateHolder
+import com.example.core.common.SyncWindowSecureFlag
+import com.example.core.database.OperationItemEntity
+import com.example.core.storage.FileTransferWorker
+import com.example.core.storage.TransferJobStore
 import com.example.Access
 import com.example.AppViewModel
 import com.example.CameraHost
@@ -172,7 +182,19 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
     val safeMode by vm.safeMode.collectAsState()
     val dbRecoveryPhase by DbRecoveryStateBus.phase.collectAsState()
     val route by vm.route.collectAsState()
-    val incoming by vm.incoming.collectAsState()
+    val incoming by vm.incoming.collectAsState()
+    val appLocked by AppLockStateHolder.locked.collectAsState()
+    val lockAuthMessage by AppLockStateHolder.authMessage.collectAsState()
+    val lockNoCredential by AppLockStateHolder.noCredential.collectAsState()
+
+    LaunchedEffect(s.appLockEnabled) {
+        AppLockStateHolder.syncSettingsLoaded(s.appLockEnabled)
+    }
+
+    SyncWindowSecureFlag(
+        activity = activity,
+        secure = s.appLockEnabled && (appLocked || s.lockHideRecents),
+    )
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
 
@@ -192,7 +214,9 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         reduceTransparency = s.reduceTransparency,
         hapticsEnabled = s.haptics,
     ) {
-        val nav = rememberNavController()
+        val nav = rememberNavController()
+        val libraryGridState = rememberLazyGridState()
+        val searchGridState = rememberLazyGridState()
         val photosGlass = rememberGlass()
         val albumsGlass = rememberGlass()
         val searchGlass = rememberGlass()
@@ -204,7 +228,17 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         val ocrIndexer = remember { OcrIndexer(ctx) }
         val videoPosStore = remember { com.example.feature.settings.VideoPositionStore(ctx) }
         val gvm: GalleryViewModel = viewModel(factory = GalleryViewModel.factory(ctx.contentResolver, db))
-        val items = gvm.items.collectAsLazyPagingItems()
+        val items = gvm.items.collectAsLazyPagingItems()
+        DisposableEffect(owner, gvm, items) {
+            val o = LifecycleEventObserver { _, e ->
+                if (e == Lifecycle.Event.ON_RESUME && MediaScanner.consumePendingRefresh()) {
+                    gvm.refreshAll()
+                    items.refresh()
+                }
+            }
+            owner.lifecycle.addObserver(o)
+            onDispose { owner.lifecycle.removeObserver(o) }
+        }
         val selection by gvm.selection.collectAsState()
         val zoom by gvm.zoom.collectAsState()
         val filter by gvm.filter.collectAsState()
@@ -258,7 +292,10 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         var batchProgress by remember { mutableStateOf<OperationUi?>(null) }
         var batchJob by remember { mutableStateOf<Job?>(null) }
         var comparePickerSourceId by remember { mutableStateOf<Long?>(null) }
-        var quickShareTargets by remember { mutableStateOf<List<Uri>?>(null) }
+        var quickShareTargets by remember { mutableStateOf<List<Uri>?>(null) }
+        var transferDetailsOp by remember { mutableStateOf<OperationRecord?>(null) }
+        var transferDetailsItems by remember { mutableStateOf<List<OperationItemEntity>>(emptyList()) }
+        var transferDetailsHasSpec by remember { mutableStateOf(false) }
 
         LaunchedEffect(ctx) {
             val pendingReport = withContext(Dispatchers.IO) {
@@ -594,16 +631,29 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
             }
         }
 
+        val opsNeedingAttention = remember(interruptedOps, recentOps) {
+            val transferFailures = recentOps.filter { op ->
+                (op.type == FileTransferWorker.TYPE_COPY || op.type == FileTransferWorker.TYPE_MOVE) &&
+                    (op.status == FileTransferWorker.STATUS_OP_PARTIAL || op.status == FileTransferWorker.STATUS_OP_FAILED)
+            }
+            (interruptedOps + transferFailures)
+                .distinctBy { it.id }
+                .sortedByDescending { it.updatedAt }
+        }
+
+        Box(Modifier.fillMaxSize()) {
         NavHost(nav, startDestination = if (s.onboardingDone || pick != null) "main" else "onboarding") {
                 composable("onboarding") {
                     OnboardingScreen(
                         onFullAccess = {
+                            AppLockStateHolder.suppressNextBackgroundLock()
                             permLauncher.launch(Permissions.mediaPermissions())
                             vm.update { it.copy(onboardingDone = true) }
                             nav.navigate("main") { popUpTo("onboarding") { inclusive = true } }
                         },
                         onSelectedOnly = {
                             if (android.os.Build.VERSION.SDK_INT >= 34) {
+                                AppLockStateHolder.suppressNextBackgroundLock()
                                 permLauncher.launch(Permissions.mediaPermissions())
                             } else {
                                 selectedOnlyPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
@@ -722,6 +772,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                         onToggleSelect = { gvm.toggleSelect(it.id) },
                                                         onRetry = { items.retry() },
                                                         onRequestAccess = {
+                                                            AppLockStateHolder.suppressNextBackgroundLock()
                                                             if (access == Access.None) permLauncher.launch(Permissions.mediaPermissions())
                                                             else {
                                                                 runCatching {
@@ -764,7 +815,8 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                             val allInGroup = groupIds.all { it in selection }
                                                             gvm.setSelected(if (allInGroup) selection - groupIds else selection + groupIds)
                                                         },
-                                                        subNav = subBar,
+                                                        subNav = subBar,
+                                                        gridState = libraryGridState,
                                                     )
 
                                                     PhotosSubTab.Albums -> AlbumsScreen(
@@ -887,9 +939,13 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                                     gvm.setSelected(if (allInGroup) selection - groupIds else selection + groupIds)
                                                                 },
                                                                 onRetry = { items.retry() },
-                                                                onRequestAccess = { permLauncher.launch(Permissions.mediaPermissions()) },
+                                                                onRequestAccess = {
+                                                                    AppLockStateHolder.suppressNextBackgroundLock()
+                                                                    permLauncher.launch(Permissions.mediaPermissions())
+                                                                },
                                                                 showTopBar = false,
-                                                                favoriteIds = favorites,
+                                                                favoriteIds = favorites,
+                                                                gridState = searchGridState,
                                                             )
                                                         },
                                                     )
@@ -1131,15 +1187,82 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                         )
                                     }
 
-                                    if (interruptedOps.isNotEmpty()) {
-                                        val firstOp = interruptedOps.first()
+                                    if (opsNeedingAttention.isNotEmpty()) {
+                                        val firstOp = opsNeedingAttention.first()
+                                        val isTransfer = firstOp.type == FileTransferWorker.TYPE_COPY ||
+                                            firstOp.type == FileTransferWorker.TYPE_MOVE
+                                        val bannerTitle = when (firstOp.status) {
+                                            FileTransferWorker.STATUS_OP_PARTIAL ->
+                                                stringResource(R.string.transfer_partial_title, firstOp.type)
+                                            FileTransferWorker.STATUS_OP_FAILED ->
+                                                stringResource(R.string.transfer_failed_title, firstOp.type)
+                                            else ->
+                                                stringResource(R.string.transfer_interrupted_title, firstOp.type)
+                                        }
+                                        val bannerBody = stringResource(
+                                            R.string.transfer_attention_body,
+                                            firstOp.done,
+                                            firstOp.total,
+                                        )
+                                        val actionText = when {
+                                            isTransfer && firstOp.status == FileTransferWorker.STATUS_OP_INTERRUPTED ->
+                                                stringResource(R.string.transfer_resume)
+                                            isTransfer ->
+                                                stringResource(R.string.transfer_retry_failed)
+                                            else ->
+                                                stringResource(R.string.action_dismiss)
+                                        }
                                         RecoveryBanner(
                                             glass = activeGlass,
                                             icon = Icons.Outlined.WarningAmber,
-                                            title = "${firstOp.type} stopped unexpectedly",
-                                            body = "${firstOp.done} of ${firstOp.total} completed before interruption.",
-                                            actionLabel = stringResource(R.string.action_dismiss),
-                                            onAction = { scope.launch { db.operations().dismiss(firstOp.id) } },
+                                            title = bannerTitle,
+                                            body = bannerBody,
+                                            actionLabel = actionText,
+                                            onAction = {
+                                                scope.launch {
+                                                    if (!isTransfer) {
+                                                        db.operations().dismiss(firstOp.id)
+                                                        db.operationItems().clearForOperation(firstOp.id)
+                                                    } else {
+                                                        val resumedId = withContext(Dispatchers.IO) {
+                                                            FileTransferWorker.resumeOrRetry(ctx, db, firstOp.id, retryFailed = true)
+                                                        }
+                                                        if (resumedId != null) {
+                                                            toast = ctx.getString(R.string.transfer_resumed_toast)
+                                                        } else {
+                                                            transferDetailsItems = withContext(Dispatchers.IO) {
+                                                                db.operationItems().forOperation(firstOp.id)
+                                                            }
+                                                            transferDetailsHasSpec = false
+                                                            transferDetailsOp = firstOp
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            secondaryActionLabel = if (isTransfer) stringResource(R.string.transfer_details) else null,
+                                            onSecondaryAction = if (isTransfer) {
+                                                {
+                                                    scope.launch {
+                                                        transferDetailsItems = withContext(Dispatchers.IO) {
+                                                            db.operationItems().forOperation(firstOp.id)
+                                                        }
+                                                        transferDetailsHasSpec = withContext(Dispatchers.IO) {
+                                                            TransferJobStore.get(ctx, firstOp.id) != null
+                                                        }
+                                                        transferDetailsOp = firstOp
+                                                    }
+                                                }
+                                            } else null,
+                                            onDismiss = {
+                                                scope.launch {
+                                                    db.operations().dismiss(firstOp.id)
+                                                    db.operationItems().clearForOperation(firstOp.id)
+                                                    TransferJobStore.remove(ctx, firstOp.id)
+                                                }
+                                            },
+
+
+
                                             modifier = Modifier.padding(horizontal = FarSpacing.screenPadding),
                                         )
                                     }
@@ -1611,7 +1734,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                         val uri = safeParseMediaUri(item.uri) ?: return@VideoPlayer
                                         scope.launch {
                                             when (FrameGrabber.grab(ctx, uri, ms)) {
-                                                is FarResult.Ok -> toast = "Saved frame to Pictures/Far Gallery"
+                                                is FarResult.Ok -> {
+                                                    toast = "Saved frame to Pictures/Far Gallery"
+                                                    gvm.refreshAll()
+                                                    items.refresh()
+                                                }
                                                 is FarResult.Err -> toast = "Couldn't capture frame"
                                             }
                                         }
@@ -1855,21 +1982,38 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                     toast = "Text index deleted"
                                 }
                             },
-                            onManageAccess = { permLauncher.launch(Permissions.mediaPermissions()) },
+                            onManageAccess = {
+                                AppLockStateHolder.suppressNextBackgroundLock()
+                                permLauncher.launch(Permissions.mediaPermissions())
+                            },
                             onOpenStorage = { nav.navigate("storage") },
 
                             onExportMetadataBackup = {
+                                AppLockStateHolder.suppressNextBackgroundLock()
                                 exportBackupLauncher.launch("far-gallery-metadata-${System.currentTimeMillis()}.json")
                             },
                             onImportMetadataBackup = {
+                                AppLockStateHolder.suppressNextBackgroundLock()
                                 importBackupLauncher.launch(arrayOf("application/json", "text/plain"))
                             },
                             quarantineItems = quarantineItems,
                             onDismissQuarantine = { uri -> gvm.dismissQuarantine(uri) },
                             onClearQuarantine = { gvm.clearQuarantine() },
                             recentOperations = recentOps,
-                            onDismissOperation = { opId -> scope.launch { db.operations().dismiss(opId) } },
-                            onClearOperations = { scope.launch { db.operations().clearAll() } },
+                            onDismissOperation = { opId ->
+                                scope.launch {
+                                    db.operations().dismiss(opId)
+                                    db.operationItems().clearForOperation(opId)
+                                    TransferJobStore.remove(ctx, opId)
+                                }
+                            },
+                            onClearOperations = {
+                                scope.launch {
+                                    db.operations().clearAll()
+                                    db.operationItems().clearAll()
+                                    TransferJobStore.clearAll(ctx)
+                                }
+                            },
                             onOpenDebugTools = if (com.example.debug.DebugToolsProvider.isEnabled) ({ nav.navigate("debug_fixtures") }) else null,
                             onBack = { nav.popBackStack() },
                         )
@@ -1980,7 +2124,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                 OperationRecord(
                                     id = opId,
                                     type = "Batch resize",
-                                    status = if (summary.failed > 0 && summary.succeeded == 0) "Failed" else "Completed",
+                                    status = when {
+                                        summary.failed > 0 && summary.succeeded > 0 -> "Partial"
+                                        summary.failed > 0 -> "Failed"
+                                        else -> "Completed"
+                                    },
                                     done = summary.succeeded,
                                     total = targets.size,
                                     errorCode = summary.firstError?.code,
@@ -1990,7 +2138,10 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             toast = buildString {
                                 append("Saved ${summary.succeeded} resized copy(ies)")
                                 if (summary.skipped > 0) append(", ${summary.skipped} video(s) skipped")
-                                if (summary.failed > 0) append(", ${summary.failed} failed")
+                                if (summary.failed > 0) {
+                                    append(", ${summary.failed} failed")
+                                    summary.firstError?.userSummary()?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                                }
                             }
                             gvm.refreshAll()
                             items.refresh()
@@ -2021,7 +2172,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                 OperationRecord(
                                     id = opId,
                                     type = "Batch rename",
-                                    status = if (summary.failed > 0 && summary.succeeded == 0) "Failed" else "Completed",
+                                    status = when {
+                                        summary.failed > 0 && summary.succeeded > 0 -> "Partial"
+                                        summary.failed > 0 -> "Failed"
+                                        else -> "Completed"
+                                    },
                                     done = summary.succeeded,
                                     total = targets.size,
                                     errorCode = summary.firstError?.code,
@@ -2030,7 +2185,10 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             )
                             toast = buildString {
                                 append("Renamed ${summary.succeeded} item(s)")
-                                if (summary.failed > 0) append(", ${summary.failed} blocked by Android")
+                                if (summary.failed > 0) {
+                                    append(", ${summary.failed} blocked by Android")
+                                    summary.firstError?.userSummary()?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                                }
                             }
                             gvm.refreshAll()
                             items.refresh()
@@ -2170,6 +2328,114 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                 },
                 onDismissBlocked = { DbRecoveryStateBus.reset() },
             )
+        }
+
+        transferDetailsOp?.let { op ->
+            val issueRows = remember(transferDetailsItems) {
+                transferDetailsItems.filter {
+                    it.status == FileTransferWorker.STATUS_FAILED || it.status == FileTransferWorker.STATUS_PENDING
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { transferDetailsOp = null },
+                modifier = Modifier.testTag("transfer_details_dialog"),
+                title = { Text(stringResource(R.string.transfer_details_title, op.type)) },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.transfer_attention_body, op.done, op.total),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (issueRows.isEmpty()) {
+                            Text(
+                                stringResource(R.string.transfer_no_failed_items),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            issueRows.take(20).forEach { row ->
+                                val itemName = Uri.parse(row.sourceUri).lastPathSegment ?: row.sourceUri
+                                val codeLabel = row.errorCode ?: row.status
+                                Text(
+                                    "• $itemName ($codeLabel)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (transferDetailsHasSpec && issueRows.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                val targetId = op.id
+                                transferDetailsOp = null
+                                scope.launch {
+                                    val resumedId = withContext(Dispatchers.IO) {
+                                        FileTransferWorker.resumeOrRetry(ctx, db, targetId, retryFailed = true)
+                                    }
+                                    toast = ctx.getString(
+                                        if (resumedId != null) R.string.transfer_resumed_toast
+                                        else R.string.transfer_resume_unavailable
+                                    )
+                                }
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) { Text(stringResource(R.string.transfer_retry_failed)) }
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            onClick = {
+                                val targetId = op.id
+                                transferDetailsOp = null
+                                scope.launch {
+                                    db.operations().dismiss(targetId)
+                                    db.operationItems().clearForOperation(targetId)
+                                    TransferJobStore.remove(ctx, targetId)
+                                }
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) { Text(stringResource(R.string.action_dismiss)) }
+                        TextButton(
+                            onClick = { transferDetailsOp = null },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) { Text(stringResource(R.string.action_close)) }
+                    }
+                },
+            )
+        }
+
+        AppLockGateOverlay(
+            enabled = s.appLockEnabled,
+            locked = appLocked,
+            authMessage = lockAuthMessage,
+            noCredential = lockNoCredential,
+            onUnlockRequested = {
+                val hostActivity = activity as? FragmentActivity
+                if (hostActivity == null) {
+                    AppLockStateHolder.setAuthFailure(ctx.getString(R.string.app_lock_unavailable), false)
+                } else {
+                    AppLockAuthenticator.authenticate(
+                        activity = hostActivity,
+                        title = ctx.getString(R.string.app_lock_prompt_title),
+                        subtitle = ctx.getString(R.string.app_lock_prompt_subtitle),
+                        onSuccess = { AppLockStateHolder.onUnlocked() },
+                        onError = { _, msg, noCred ->
+                            AppLockStateHolder.setAuthFailure(msg, noCred)
+                        },
+                    )
+                }
+            },
+            onOpenSecuritySettings = {
+                AppLockAuthenticator.openDeviceSecuritySettings(ctx)
+            },
+        )
         }
 
 
