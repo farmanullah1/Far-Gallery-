@@ -23,7 +23,7 @@ import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.example.core.common.FarError
 import com.example.core.common.FarResult
-import com.example.core.common.farCatching
+import com.example.core.common.safeMediaStore
 import com.example.core.database.AlbumEntity
 import com.example.core.database.AlbumMediaRef
 import com.example.core.database.ExcludedFolder
@@ -98,13 +98,14 @@ data class MediaLibraryStats(
     val totalBytes: Long,
 )
 
-class MediaRepository(private val resolver: ContentResolver) {
-
-    private val filesUri: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+class MediaRepository(
+    private val resolver: ContentResolver,
+    private val dataSource: MediaDataSource = ContentResolverMediaDataSource(resolver),
+) {
 
     fun pager(filter: MediaFilter, sort: SortKey, descending: Boolean): Flow<PagingData<MediaRow>> =
         Pager(PagingConfig(pageSize = 120, prefetchDistance = 120, enablePlaceholders = false, initialLoadSize = 240)) {
-            MediaPagingSource(resolver, filesUri, filter, sort, descending)
+            MediaPagingSource(dataSource, filter, sort, descending)
         }.flow
 
     suspend fun queryAll(
@@ -113,16 +114,16 @@ class MediaRepository(private val resolver: ContentResolver) {
         descending: Boolean = true,
         limit: Int? = null,
     ): FarResult<List<MediaRow>> = withContext(Dispatchers.IO) {
-        farCatching {
+        safeMediaStore(timeoutMs = 20_000L) {
             val out = ArrayList<MediaRow>()
             val seen = HashSet<Long>()
-            val chunkSize = 1000
+            val chunkSize = ChunkedMediaIterator.DEFAULT_CHUNK_SIZE
             var offset = 0
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val remaining = limit?.let { (it - out.size).coerceAtMost(chunkSize) } ?: chunkSize
                 if (remaining <= 0) break
-                val batch = queryMediaStore(resolver, filesUri, filter, sort, descending, offset = offset, limit = remaining)
+                val batch = dataSource.query(filter, sort, descending, offset = offset, limit = remaining)
                 batch.forEach { row ->
                     if (seen.add(row.id)) out += row
                 }
@@ -134,8 +135,8 @@ class MediaRepository(private val resolver: ContentResolver) {
     }
 
     suspend fun computeStats(filter: MediaFilter = MediaFilter()): FarResult<MediaLibraryStats> = withContext(Dispatchers.IO) {
-        farCatching {
-            computeMediaStats(resolver, filesUri, filter)
+        safeMediaStore(timeoutMs = 20_000L) {
+            dataSource.computeStats(filter, chunkSize = ChunkedMediaIterator.MAX_CHUNK_SIZE)
         }
     }
 
@@ -148,7 +149,7 @@ class MediaRepository(private val resolver: ContentResolver) {
 
     suspend fun saveIncomingCopy(ctx: Context, sourceUri: Uri, isVideo: Boolean, displayName: String?): FarResult<Uri> =
         withContext(Dispatchers.IO) {
-            farCatching {
+            safeMediaStore(timeoutMs = 30_000L) {
                 val r = ctx.contentResolver
                 val ext = if (isVideo) "mp4" else "jpg"
                 val safeName = (displayName?.substringBeforeLast('.')?.take(40)?.ifBlank { null } ?: "FAR_${System.currentTimeMillis()}") + ".$ext"
@@ -176,8 +177,8 @@ class MediaRepository(private val resolver: ContentResolver) {
         }
 
     suspend fun exists(uri: Uri): Boolean = withContext(Dispatchers.IO) {
-        farCatching {
-            resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } ?: false
+        safeMediaStore(timeoutMs = 5_000L) {
+            dataSource.exists(uri)
         }.let { (it as? FarResult.Ok)?.value ?: false }
     }
 }
@@ -370,8 +371,7 @@ internal suspend fun computeMediaStats(
 }
 
 private class MediaPagingSource(
-    private val resolver: ContentResolver,
-    private val base: Uri,
+    private val dataSource: MediaDataSource,
     private val filter: MediaFilter,
     private val sort: SortKey,
     private val desc: Boolean,
@@ -385,7 +385,7 @@ private class MediaPagingSource(
         val offset = params.key ?: 0
         if (offset == 0) seenIds.clear()
         val limit = params.loadSize
-        when (val r = farCatching { queryMediaStore(resolver, base, filter, sort, desc, offset, limit) }) {
+        when (val r = safeMediaStore(timeoutMs = 15_000L) { dataSource.query(filter, sort, desc, offset, limit) }) {
             is FarResult.Ok -> {
                 val raw = r.value
                 val unique = raw.filter { seenIds.add(it.id) }
@@ -414,7 +414,10 @@ class GalleryViewModel(
     val sort = MutableStateFlow(SortKey.Taken)
     val descending = MutableStateFlow(true)
     val zoom = MutableStateFlow(LibraryZoom.All)
-    val selection = MutableStateFlow<Set<Long>>(emptySet())
+    val selectionStore = SelectionStore(db.selectionSessions(), viewModelScope)
+    val selection: StateFlow<Set<Long>> get() = selectionStore.selectedIds
+    val selectionCount: StateFlow<Int> get() = selectionStore.count
+    val isSelectionRoomBacked: StateFlow<Boolean> get() = selectionStore.isRoomBacked
     private val refreshNonce = MutableStateFlow(0)
 
     val favoriteIds: StateFlow<Set<Long>> = db.favorites().ids()
@@ -495,20 +498,29 @@ class GalleryViewModel(
     fun setKind(k: MediaKind) { filter.value = filter.value.copy(kind = k) }
     fun setSort(s: SortKey) { sort.value = s }
     fun toggleSortDirection() { descending.value = !descending.value }
-    fun toggleSelect(id: Long) { selection.value = selection.value.let { if (id in it) it - id else it + id } }
-    fun setSelected(ids: Set<Long>) { selection.value = ids }
-    fun clearSelection() { selection.value = emptySet() }
+    fun toggleSelect(id: Long) { selectionStore.toggleAsync(id) }
+    fun setSelected(ids: Set<Long>) { selectionStore.setAllAsync(ids) }
+    fun clearSelection() { selectionStore.clearAsync() }
+
+    override fun onCleared() {
+        super.onCleared()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching { db.selectionSessions().clearSession(selectionStore.sessionId) }
+        }
+    }
 
     fun toggleFavorite(id: Long) = viewModelScope.launch {
         if (id in favoriteIds.value) db.favorites().remove(id)
         else db.favorites().add(FavoriteEntity(id, System.currentTimeMillis()))
     }
 
-    fun setFavorites(ids: Collection<Long>, favorite: Boolean) = viewModelScope.launch {
+    fun setFavorites(ids: Collection<Long>, favorite: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        ids.forEach { id ->
-            if (favorite) db.favorites().add(FavoriteEntity(id, now))
-            else db.favorites().remove(id)
+        ids.chunked(SelectionStore.SQL_CHUNK_SIZE).forEach { chunk ->
+            chunk.forEach { id ->
+                if (favorite) db.favorites().add(FavoriteEntity(id, now))
+                else db.favorites().remove(id)
+            }
         }
     }
 
@@ -525,12 +537,14 @@ class GalleryViewModel(
         db.albums().deleteAlbum(albumId)
     }
 
-    fun addMediaToAlbum(albumId: Long, mediaIds: Collection<Long>) = viewModelScope.launch {
+    fun addMediaToAlbum(albumId: Long, mediaIds: Collection<Long>) = viewModelScope.launch(Dispatchers.IO) {
         val refs = mediaIds.mapIndexed { idx, id -> AlbumMediaRef(albumId, id, idx) }
-        db.albums().addMedia(refs)
+        refs.chunked(SelectionStore.SQL_CHUNK_SIZE).forEach { chunk ->
+            db.albums().addMedia(chunk)
+        }
     }
 
-    fun removeMediaFromAlbum(albumId: Long, mediaIds: List<Long>) = viewModelScope.launch {
+    fun removeMediaFromAlbum(albumId: Long, mediaIds: List<Long>) = viewModelScope.launch(Dispatchers.IO) {
         db.albums().removeMedia(albumId, mediaIds)
     }
 

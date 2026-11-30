@@ -17,6 +17,7 @@ import com.example.core.common.FarResult
  */
 suspend fun MediaSourceReader.readPageWrapped(request: MediaPageRequest): FarResult<MediaPage> =
     kotlin.runCatching { readPage(request) }
-        .onSuccess { FarResult.Ok(it) }
-        .onFailure { FarResult.Err(mediaSourceError(it)) }
-        .getOrElse { FarResult.Err(FarError.Unknown()) }
+        .fold(
+            onSuccess = { it },
+            onFailure = { FarResult.Err(mediaSourceError(it)) },
+        )

@@ -58,6 +58,12 @@ data class QuickExifInfo(
 object ExifScrubber {
     private val exifCache = android.util.LruCache<String, QuickExifInfo>(64)
 
+    fun clearCache() {
+        synchronized(exifCache) { exifCache.evictAll() }
+    }
+
+    fun cacheSize(): Int = synchronized(exifCache) { exifCache.size() }
+
     suspend fun readQuickExif(resolver: ContentResolver, uri: Uri): QuickExifInfo? = withContext(Dispatchers.IO) {
         val cacheKey = uri.toString()
         synchronized(exifCache) { exifCache.get(cacheKey) }?.let { return@withContext it }

@@ -174,7 +174,6 @@ enum class SystemCollection(val labelRes: Int, val icon: ImageVector) {
     Duplicates(R.string.collection_duplicates, Icons.Filled.ContentCopy),
     RecentlyDeleted(R.string.collection_trash, Icons.Filled.DeleteOutline),
     ExcludedFolders(R.string.collection_excluded, Icons.Filled.FolderOff),
-    Vault(R.string.collection_vault, Icons.Filled.Lock),
 }
 
 @OptIn(ExperimentalFoundationApi::class)

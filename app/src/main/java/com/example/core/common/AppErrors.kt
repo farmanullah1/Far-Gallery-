@@ -5,16 +5,36 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteFullException
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
+import kotlinx.coroutines.TimeoutCancellationException
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.TimeoutException
 import kotlin.coroutines.cancellation.CancellationException
+
+enum class RecoveryActionType {
+    Retry,
+    OpenSettings,
+    OpenWithOtherApp,
+    ChooseFolder,
+    FreeSpace,
+    ResolveConflict,
+    Dismiss,
+}
+
+data class RecoveryAction(
+    val type: RecoveryActionType,
+    val label: String,
+    val payload: String? = null,
+)
 
 /** ---------- Typed errors ---------- */
 sealed interface FarError {
@@ -33,7 +53,54 @@ sealed interface FarError {
     data class Timeout(override val code: String = "FG-TMO") : FarError
     data class Hardware(val detail: String = "", override val code: String = "FG-HW") : FarError
     data class Model(val detail: String = "", override val code: String = "FG-MDL") : FarError
+    data class Conflict(val detail: String = "", override val code: String = "FG-CNF") : FarError
     data class Unknown(override val code: String = "FG-UNK") : FarError
+}
+
+val FarError.loggableCode: String get() = code
+val FarError.userMessage: String get() = userSummary()
+val FarError.isRetryable: Boolean
+    get() = when (this) {
+        is FarError.ProviderUnavailable,
+        is FarError.Timeout,
+        is FarError.Io,
+        is FarError.Hardware,
+        is FarError.Model,
+        is FarError.Unknown -> true
+        is FarError.Unsupported,
+        is FarError.Corrupt,
+        is FarError.Missing,
+        is FarError.PermissionRevoked,
+        is FarError.StorageFull,
+        is FarError.VolumeRemoved,
+        is FarError.OutOfMemory,
+        is FarError.InvalidInput,
+        is FarError.Conflict,
+        is FarError.Cancelled -> false
+    }
+
+fun FarError.recoveryAction(): RecoveryAction = when (this) {
+    is FarError.PermissionRevoked -> RecoveryAction(RecoveryActionType.OpenSettings, "Open Settings", scope)
+    is FarError.StorageFull -> RecoveryAction(RecoveryActionType.FreeSpace, "Manage storage")
+    is FarError.VolumeRemoved -> RecoveryAction(RecoveryActionType.ChooseFolder, "Choose folder", label)
+    is FarError.Unsupported, is FarError.Corrupt -> RecoveryAction(RecoveryActionType.OpenWithOtherApp, "Open with another app")
+    is FarError.Conflict -> RecoveryAction(RecoveryActionType.ResolveConflict, "Review conflict")
+    is FarError.ProviderUnavailable, is FarError.Timeout, is FarError.Io, is FarError.Hardware, is FarError.Model ->
+        RecoveryAction(RecoveryActionType.Retry, "Try again")
+    is FarError.Missing, is FarError.OutOfMemory, is FarError.InvalidInput, is FarError.Cancelled, is FarError.Unknown ->
+        RecoveryAction(RecoveryActionType.Dismiss, "Dismiss")
+}
+
+fun FarError.resolveRecoveryAction(ctx: Context): RecoveryAction = when (this) {
+    is FarError.PermissionRevoked -> RecoveryAction(RecoveryActionType.OpenSettings, ctx.getString(com.example.R.string.action_open_settings), scope)
+    is FarError.StorageFull -> RecoveryAction(RecoveryActionType.FreeSpace, ctx.getString(com.example.R.string.action_free_space))
+    is FarError.VolumeRemoved -> RecoveryAction(RecoveryActionType.ChooseFolder, ctx.getString(com.example.R.string.action_choose_folder), label)
+    is FarError.Unsupported, is FarError.Corrupt -> RecoveryAction(RecoveryActionType.OpenWithOtherApp, ctx.getString(com.example.R.string.viewer_open_with))
+    is FarError.Conflict -> RecoveryAction(RecoveryActionType.ResolveConflict, ctx.getString(com.example.R.string.action_resolve_conflict))
+    is FarError.ProviderUnavailable, is FarError.Timeout, is FarError.Io, is FarError.Hardware, is FarError.Model ->
+        RecoveryAction(RecoveryActionType.Retry, ctx.getString(com.example.R.string.action_try_again))
+    is FarError.Missing, is FarError.OutOfMemory, is FarError.InvalidInput, is FarError.Cancelled, is FarError.Unknown ->
+        RecoveryAction(RecoveryActionType.Dismiss, ctx.getString(com.example.R.string.action_dismiss))
 }
 
 sealed interface FarResult<out T> {
@@ -43,13 +110,15 @@ sealed interface FarResult<out T> {
 
 /**
  * Wrap any I/O or decode call at the repository boundary.
+ * - TimeoutCancellationException maps to FarError.Timeout cleanly.
  * - CancellationException is ALWAYS rethrown (never swallowed).
- * - TimeoutException maps to FarError.Timeout cleanly.
  * - OutOfMemoryError is mapped only here (around bitmap/decoder work); caller should downsample + trim caches.
  * - Anything unexpected becomes Unknown so the UI shows a safe card instead of crashing.
  */
 inline fun <T> farCatching(block: () -> T): FarResult<T> = try {
     FarResult.Ok(block())
+} catch (_: TimeoutCancellationException) {
+    FarResult.Err(FarError.Timeout())
 } catch (e: CancellationException) {
     throw e
 } catch (_: TimeoutException) {
@@ -60,6 +129,12 @@ inline fun <T> farCatching(block: () -> T): FarResult<T> = try {
     FarResult.Err(FarError.PermissionRevoked("media"))
 } catch (_: OutOfMemoryError) {
     FarResult.Err(FarError.OutOfMemory())
+} catch (_: SQLiteFullException) {
+    FarResult.Err(FarError.StorageFull(null, null))
+} catch (_: SQLiteDatabaseCorruptException) {
+    FarResult.Err(FarError.Corrupt())
+} catch (_: SQLiteException) {
+    FarResult.Err(FarError.Io())
 } catch (e: IOException) {
     val msg = e.message.orEmpty()
     when {
@@ -74,10 +149,21 @@ inline fun <T> farCatching(block: () -> T): FarResult<T> = try {
     FarResult.Err(FarError.Unknown())
 }
 
-/** Privacy-safe local crash & error log utilities (no file names, URIs, GPS, or OCR text). */
+/** Privacy-safe local crash, 30-event error log & 200-breadcrumb ring buffer (no file names, URIs, GPS, or OCR text). */
 object LocalDiagnostics {
     private const val MAX_LOG_LINES = 30
+    private const val MAX_BREADCRUMBS = 200
     private const val DIAGNOSTICS_EXPORT_PREFIX = "far_diagnostics_"
+    private val lock = Any()
+
+    private fun sanitizeToken(raw: String, maxLen: Int = 48): String =
+        raw.replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace('/', '_')
+            .replace('\\', '_')
+            .replace('|', '_')
+            .trim()
+            .take(maxLen)
 
     fun readLastCrash(ctx: Context): String? {
         val f = File(ctx.filesDir, "last_crash.txt")
@@ -90,25 +176,51 @@ object LocalDiagnostics {
 
     fun recordEvent(ctx: Context, code: String, area: String, detail: String = "") {
         runCatching {
-            val f = File(ctx.filesDir, "diagnostics.log")
-            val existing = if (f.exists()) f.readLines() else emptyList()
-            val safeDetail = detail.replace('\n', ' ').take(80)
-            val entry = "${System.currentTimeMillis()}|$code|$area|$safeDetail"
-            val trimmed = (existing + entry).takeLast(MAX_LOG_LINES)
-            f.writeText(trimmed.joinToString("\n"))
+            synchronized(lock) {
+                val f = File(ctx.filesDir, "diagnostics.log")
+                val existing = if (f.exists()) f.readLines() else emptyList()
+                val safeDetail = detail.replace('\n', ' ').replace('\r', ' ').take(80)
+                val entry = "${System.currentTimeMillis()}|${sanitizeToken(code, 24)}|${sanitizeToken(area, 32)}|$safeDetail"
+                val trimmed = (existing + entry).takeLast(MAX_LOG_LINES)
+                f.writeText(trimmed.joinToString("\n"))
+            }
         }
     }
 
-    fun readEvents(ctx: Context): List<String> {
+    fun recordBreadcrumb(ctx: Context, screen: String, action: String, errorKind: String? = null) {
+        runCatching {
+            synchronized(lock) {
+                val f = File(ctx.filesDir, "breadcrumbs.log")
+                val existing = if (f.exists()) f.readLines() else emptyList()
+                val kind = errorKind?.let { sanitizeToken(it, 24) } ?: "ok"
+                val entry = "${System.currentTimeMillis()}|${sanitizeToken(screen, 32)}|${sanitizeToken(action, 40)}|$kind"
+                val trimmed = (existing + entry).takeLast(MAX_BREADCRUMBS)
+                f.writeText(trimmed.joinToString("\n"))
+            }
+        }
+    }
+
+    fun readEvents(ctx: Context): List<String> = synchronized(lock) {
         val f = File(ctx.filesDir, "diagnostics.log")
-        return if (f.exists()) runCatching { f.readLines().filter { it.isNotBlank() }.asReversed() }.getOrDefault(emptyList())
+        if (f.exists()) runCatching { f.readLines().filter { it.isNotBlank() }.asReversed() }.getOrDefault(emptyList())
+        else emptyList()
+    }
+
+    fun readBreadcrumbs(ctx: Context): List<String> = synchronized(lock) {
+        val f = File(ctx.filesDir, "breadcrumbs.log")
+        if (f.exists()) runCatching { f.readLines().filter { it.isNotBlank() }.asReversed() }.getOrDefault(emptyList())
         else emptyList()
     }
 
     fun clearAll(ctx: Context) {
         runCatching {
-            File(ctx.filesDir, "last_crash.txt").delete()
-            File(ctx.filesDir, "diagnostics.log").delete()
+            synchronized(lock) {
+                File(ctx.filesDir, "last_crash.txt").delete()
+                File(ctx.filesDir, "diagnostics.log").delete()
+                File(ctx.filesDir, "breadcrumbs.log").delete()
+                File(ctx.filesDir, "crash_timestamps.txt").delete()
+                File(ctx.filesDir, "crash_count.txt").delete()
+            }
         }
     }
 
@@ -122,6 +234,11 @@ object LocalDiagnostics {
         } else {
             appendLine("Recent error events (${events.size}):")
             events.forEach { appendLine(" - $it") }
+        }
+        val crumbs = readBreadcrumbs(ctx)
+        if (crumbs.isNotEmpty()) {
+            appendLine("Breadcrumbs (${crumbs.size}):")
+            crumbs.take(40).forEach { appendLine(" * $it") }
         }
     }.trim()
 
@@ -153,6 +270,55 @@ object LocalDiagnostics {
     }
 }
 
+/** Tracks uncaught crash timestamps for Safe Mode (>= 3 crashes inside 2 minutes). */
+object CrashLoopTracker {
+    private const val WINDOW_MS = 120_000L
+    private const val THRESHOLD = 3
+    private val lock = Any()
+
+    fun recordCrash(ctx: Context, error: Throwable, startMs: Long, nowMs: Long = System.currentTimeMillis()) {
+        runCatching {
+            synchronized(lock) {
+                File(ctx.filesDir, "last_crash.txt").writeText(
+                    "$nowMs|${error.javaClass.name}|api=${android.os.Build.VERSION.SDK_INT}|startup=${nowMs - startMs < 8000}"
+                )
+                val tsFile = File(ctx.filesDir, "crash_timestamps.txt")
+                val recent = if (tsFile.exists()) {
+                    tsFile.readLines().mapNotNull { it.trim().toLongOrNull() }.filter { nowMs - it <= WINDOW_MS }
+                } else emptyList()
+                val updated = (recent + nowMs).takeLast(10)
+                tsFile.writeText(updated.joinToString("\n"))
+
+                val countFile = File(ctx.filesDir, "crash_count.txt")
+                countFile.writeText(updated.size.toString())
+            }
+        }
+    }
+
+    fun isCrashLoopActive(ctx: Context, nowMs: Long = System.currentTimeMillis()): Boolean = runCatching {
+        synchronized(lock) {
+            val tsFile = File(ctx.filesDir, "crash_timestamps.txt")
+            if (tsFile.exists()) {
+                val recent = tsFile.readLines()
+                    .mapNotNull { it.trim().toLongOrNull() }
+                    .filter { nowMs - it <= WINDOW_MS }
+                return@runCatching recent.size >= THRESHOLD
+            }
+            val legacyCount = File(ctx.filesDir, "crash_count.txt")
+            (legacyCount.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0) >= THRESHOLD
+        }
+    }.getOrDefault(false)
+
+    fun clearCrashLoop(ctx: Context) {
+        runCatching {
+            synchronized(lock) {
+                File(ctx.filesDir, "crash_timestamps.txt").delete()
+                File(ctx.filesDir, "crash_count.txt").delete()
+            }
+        }
+    }
+}
+
 fun FarError.userTitle(): String = when (this) {
     is FarError.Unsupported -> "Unsupported file format"
     is FarError.Corrupt -> "Damaged or unreadable file"
@@ -168,6 +334,7 @@ fun FarError.userTitle(): String = when (this) {
     is FarError.Timeout -> "Operation timed out"
     is FarError.Hardware -> "Camera or hardware unavailable"
     is FarError.Model -> "On-device model unavailable"
+    is FarError.Conflict -> "Item already exists"
     is FarError.Unknown -> "Unexpected problem"
 }
 
@@ -186,6 +353,7 @@ fun FarError.userSummary(): String = when (this) {
     is FarError.Timeout -> "The operation took too long to finish. Try again on a smaller batch."
     is FarError.Hardware -> if (detail.isBlank()) "The device hardware isn't ready right now." else "The device hardware isn't ready ($detail)."
     is FarError.Model -> if (detail.isBlank()) "The offline recognition model isn't ready yet." else "The offline recognition model isn't ready ($detail)."
+    is FarError.Conflict -> if (detail.isBlank()) "Another file with this name already exists here." else "Another file with this name already exists ($detail)."
     is FarError.Unknown -> "Something went wrong, but your original files were not modified."
 }
 
@@ -204,6 +372,7 @@ fun FarError.resolveTitle(ctx: Context): String = when (this) {
     is FarError.Timeout -> ctx.getString(com.example.R.string.err_timeout_title)
     is FarError.Hardware -> ctx.getString(com.example.R.string.err_hardware_title)
     is FarError.Model -> ctx.getString(com.example.R.string.err_model_title)
+    is FarError.Conflict -> ctx.getString(com.example.R.string.err_conflict_title)
     is FarError.Unknown -> ctx.getString(com.example.R.string.err_unknown_title)
 }
 
@@ -222,6 +391,7 @@ fun FarError.resolveSummary(ctx: Context): String = when (this) {
     is FarError.Timeout -> ctx.getString(com.example.R.string.err_timeout_summary)
     is FarError.Hardware -> ctx.getString(com.example.R.string.err_hardware_summary)
     is FarError.Model -> ctx.getString(com.example.R.string.err_model_summary)
+    is FarError.Conflict -> ctx.getString(com.example.R.string.err_conflict_summary)
     is FarError.Unknown -> ctx.getString(com.example.R.string.err_unknown_summary)
 }
 
@@ -276,17 +446,32 @@ class IncomingMediaResolver(private val resolver: ContentResolver, private val m
     }
 
     /** Verify that we can meaningfully reason about this URI before accepting it. */
-    internal fun canRead(uri: Uri): Boolean = runCatching { peekMediaType(uri); true }.isSuccess
+    internal fun canRead(uri: Uri): Boolean = peekMediaType(uri) != null
+
+    private fun sanitizeDisplayName(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = buildString(raw.length.coerceAtMost(160)) {
+            for (ch in raw) {
+                if (length >= 160) break
+                when {
+                    ch == '/' || ch == '\\' || ch.code < 0x20 || ch.code == 0x7F -> append('_')
+                    else -> append(ch)
+                }
+            }
+        }.replace("..", "_").trim()
+        return cleaned.takeIf { it.isNotEmpty() }
+    }
 
     private fun inspect(uri: Uri): IncomingItem {
         val scheme = uri.scheme
         var name: String? = null
         var size: Long? = null
+        var localFile: File? = null
         when (scheme) {
             ContentResolver.SCHEME_CONTENT -> {
                 resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                     if (c.moveToFirst()) {
-                        c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) }
+                        c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = sanitizeDisplayName(c.getString(it)) }
                         c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
                     }
                 }
@@ -295,18 +480,24 @@ class IncomingMediaResolver(private val resolver: ContentResolver, private val m
                 val file = uri.path?.let(::File)?.canonicalFile
                     ?.takeIf { it.isFile && it.canRead() }
                     ?: throw FileNotFoundException("unreadable file uri")
-                name = file.name
+                localFile = file
+                name = sanitizeDisplayName(file.name)
                 size = file.length()
             }
             else -> {
-                val reason = "incoming uri scheme '${scheme}' is not supported"
+                val reason = "incoming uri scheme '$scheme' is not supported"
                 throw IllegalArgumentException(reason)
             }
         }
-        val peeked = peekMediaType(uri)
         val declared = if (scheme == ContentResolver.SCHEME_CONTENT) resolver.getType(uri) else null
         val header = ByteArray(32)
-        val read = resolver.openInputStream(uri)?.use { it.read(header) } ?: throw FileNotFoundException()
+        val read = when {
+            localFile != null -> localFile.inputStream().use { it.read(header) }
+            else -> resolver.openInputStream(uri)?.use { it.read(header) } ?: throw FileNotFoundException()
+        }
+        if (read <= 0) {
+            throw IOException("empty stream")
+        }
         val sniffed = sniffMime(header, read)
         val mismatch = declared != null && sniffed != null &&
             !declared.equals(sniffed, ignoreCase = true) &&
@@ -331,8 +522,8 @@ class IncomingMediaResolver(private val resolver: ContentResolver, private val m
             }
             else -> return@runCatching null
         }
-        if (read < 0) return@runCatching null
-        val sniffed = read.takeIf { 0 < it }?.let { sniffMime(header, it) }
+        if (read <= 0) return@runCatching null
+        val sniffed = sniffMime(header, read)
         return if (sniffed != null && (sniffed.startsWith("image/") || sniffed.startsWith("video/"))) {
             IncomingItem(uri, null, null, null, sniffed, false)
         } else null

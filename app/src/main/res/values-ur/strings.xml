@@ -192,8 +192,16 @@
     <string name="err_hardware_summary">ڈیوائس کا ہارڈویئر اس وقت تیار نہیں ہے۔</string>
     <string name="err_model_title">آف لائن ماڈل دستیاب نہیں</string>
     <string name="err_model_summary">مقامی شناختی ماڈل ابھی تیار نہیں ہے۔</string>
+    <string name="err_conflict_title">آئٹم پہلے سے موجود ہے</string>
+    <string name="err_conflict_summary">اس نام کی ایک اور فائل یہاں پہلے سے موجود ہے۔</string>
     <string name="err_unknown_title">غیر متوقع مسئلہ</string>
     <string name="err_unknown_summary">کچھ غلط ہو گیا، لیکن آپ کی اصل فائلیں تبدیل نہیں ہوئیں۔</string>
+    <string name="action_try_again">دوبارہ کوشش کریں</string>
+    <string name="action_open_settings">ترتیبات کھولیں</string>
+    <string name="action_choose_folder">فولڈر منتخب کریں</string>
+    <string name="action_free_space">اسٹوریج منظم کریں</string>
+    <string name="action_resolve_conflict">تصادم دیکھیں</string>
+    <string name="error_showcase_title">خرابی کی اقسام کی نمائش</string>
 
     <!-- Shared Progress & Controls -->
     <string name="progress_count_of">%2$d میں سے %1$d</string>
@@ -556,4 +564,27 @@
     <string name="diagnostics_save_local">فائل محفوظ کریں (.txt)</string>
     <string name="diagnostics_saved_local">تشخیصی رپورٹ Downloads/Far Gallery میں محفوظ ہو گئی</string>
     <string name="diagnostics_save_failed">تشخیصی فائل محفوظ نہ ہو سکی</string>
+
+    <!-- Database Recovery & Metadata Preservation (P04) -->
+    <string name="db_recovery_in_progress_title">آپ کی لائبریری کا ڈیٹا بحال ہو رہا ہے</string>
+    <string name="db_recovery_in_progress_body">آپ کے محفوظ البمز، ٹیگز اور ترامیم کو بحفاظت جانچا جا رہا ہے۔ آپ کی تصاویر اور ویڈیوز بالکل محفوظ ہیں۔</string>
+    <string name="db_recovery_done_title">آپ کی لائبریری کا ڈیٹا تیار ہے</string>
+    <string name="db_recovery_summary_recovered">%1$s البمز، %2$s ٹیگز اور %3$s ترامیم بحال ہو گئیں۔</string>
+    <string name="db_recovery_summary_lost">%1$s آئٹمز بحال نہیں ہو سکے۔</string>
+    <string name="db_recovery_summary_none_lost">تمام محفوظ شدہ آئٹمز بحفاظت بحال ہو گئے۔</string>
+    <string name="db_recovery_view_details">تفصیلات دیکھیں</string>
+    <string name="db_recovery_hide_details">تفصیلات چھپائیں</string>
+    <string name="db_recovery_continue">جاری رکھیں</string>
+    <string name="db_recovery_table_row">%1$s: %2$d بحال · %3$d بحال نہ ہو سکے</string>
+    <string name="db_downgrade_title">لائبریری کا نیا ورژن موجود ہے</string>
+    <string name="db_downgrade_body">یہ لائبریری ڈیٹا بیس (v%1$d) Far Gallery کے نئے ورژن نے بنایا ہے۔ کوئی ڈیٹا تبدیل یا حذف نہیں کیا گیا—اسے بحفاظت کھولنے کے لیے ایپ اپ ڈیٹ کریں۔</string>
+    <string name="db_snapshot_full_title">اپ گریڈ بیک اپ کے لیے جگہ ناکافی ہے</string>
+    <string name="db_snapshot_full_body">آپ کے البمز اور ٹیگز کو محفوظ رکھنے کے لیے جگہ کم ہونے پر اپ گریڈ روک دیا گیا ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔</string>
+    <string name="settings_recovery_report_button">آخری لائبریری بحالی کی رپورٹ دیکھیں</string>
+    <string name="settings_backup_imported_details">%1$d البمز، %2$d پسندیدہ، %3$d ٹیگز بحال (%4$d دوبارہ منسلک، %5$d غائب)</string>
+
+    <!-- Performance Guardrails & Disk Cache (P05) -->
+    <string name="settings_disk_cache_limit">تھمب نیل ڈسک کیش کی حد</string>
+    <string name="settings_disk_cache_value">%1$d MB</string>
+    <string name="settings_debug_fixtures_button">اسکیل اور فالٹ ٹیسٹ فکسچرز کھولیں (Debug)</string>
 </resources>

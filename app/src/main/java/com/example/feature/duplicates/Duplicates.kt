@@ -260,8 +260,12 @@ object BlurDetector {
             val score = (farCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 resolver.openInputStream(row.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                val longest = max(bounds.outWidth, bounds.outHeight)
-                val sample = if (longest > 256) (longest / 256).coerceAtLeast(1) else 1
+                val sample = com.example.core.common.FarImageSampling.calculateInSampleSize(
+                    srcWidth = bounds.outWidth,
+                    srcHeight = bounds.outHeight,
+                    reqWidth = 256,
+                    reqHeight = 256,
+                )
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.ARGB_8888

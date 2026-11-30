@@ -54,6 +54,7 @@ internal object RoughlySameIntentRule {
         if (keysA.size != keysB.size) return false
         if (keysA.any { key -> !eb.containsKey(key) }) return false
         return keysA.all { key ->
+            @Suppress("DEPRECATION")
             when (val va = ea.get(key)) {
                 is String -> va == eb.getString(key)
                 is Int -> va == eb.getInt(key, va)

@@ -1,9 +1,11 @@
 package com.example
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.feature.albums.SystemCollection
 import com.example.ui.nav.FarTab
 import com.example.ui.nav.PhotosSubTab
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,5 +39,11 @@ class NavigationContractTest {
             assertNotNull("PhotosSubTab.${sub.name} must carry labelRes", sub.labelRes)
             assertNotNull("PhotosSubTab.${sub.name} must carry test tag", sub.tag)
         }
+    }
+
+    @Test
+    fun SystemCollection_excludes_vault_when_P37_is_off() {
+        val names = SystemCollection.entries.map { it.name }.toSet()
+        assertFalse("Vault collection must remain disabled per P37 = OFF", "Vault" in names)
     }
 }

@@ -1,8 +1,6 @@
 package com.example.core.database
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import androidx.room.Dao
 import androidx.room.Database
@@ -19,6 +17,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import com.example.core.common.FarError
+import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
 import kotlinx.coroutines.flow.Flow
 import java.io.File
@@ -43,6 +43,12 @@ data class FavoriteEntity(@PrimaryKey val mediaId: Long, val addedAt: Long)
 
 @Entity(tableName = "tag")
 data class TagEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val color: Int = 0xFF0A84FF.toInt())
+
+@Fts4(contentEntity = TagEntity::class)
+@Entity(tableName = "tag_fts")
+data class TagFtsEntity(
+    val name: String,
+)
 
 @Entity(tableName = "media_tag", primaryKeys = ["mediaId", "tagId"], indices = [Index("tagId")])
 data class MediaTagRef(val mediaId: Long, val tagId: Long)
@@ -90,6 +96,11 @@ data class OcrFtsEntity(
     val extractedText: String,
 )
 
+object AssetAvailability {
+    const val PRESENT = "PRESENT"
+    const val MISSING = "MISSING"
+}
+
 /** Canonical asset reconciliation row linking MediaStore / SAF URIs, fingerprints, and Far Camera provenance. */
 @Entity(
     tableName = "media_asset",
@@ -115,6 +126,25 @@ data class MediaAssetEntity(
     val dateTakenMs: Long = 0L,
     val dateModifiedSec: Long = 0L,
     val lastSeenAt: Long = 0L,
+    val availability: String = AssetAvailability.PRESENT,
+)
+
+@Fts4(contentEntity = MediaAssetEntity::class)
+@Entity(tableName = "media_asset_fts")
+data class MediaAssetFtsEntity(
+    val displayName: String,
+    val relativePath: String,
+)
+
+@Entity(
+    tableName = "selection_session",
+    primaryKeys = ["sessionId", "mediaId"],
+    indices = [Index("sessionId")],
+)
+data class SelectionSessionEntity(
+    val sessionId: String,
+    val mediaId: Long,
+    val addedAt: Long,
 )
 
 /** Per-folder visibility, timeline exclusion, and OCR rules. */
@@ -245,7 +275,15 @@ interface AlbumDao {
     suspend fun addMedia(refs: List<AlbumMediaRef>)
 
     @Query("DELETE FROM album_media WHERE albumId = :albumId AND mediaId IN (:ids)")
-    suspend fun removeMedia(albumId: Long, ids: List<Long>)
+    suspend fun removeMediaBatch(albumId: Long, ids: List<Long>)
+
+    @androidx.room.Transaction
+    suspend fun removeMedia(albumId: Long, ids: List<Long>) {
+        if (ids.isEmpty()) return
+        ids.distinct().chunked(500).forEach { chunk ->
+            removeMediaBatch(albumId, chunk)
+        }
+    }
 
     @Query("DELETE FROM album WHERE id = :id")
     suspend fun deleteAlbum(id: Long)
@@ -292,8 +330,15 @@ interface TagDao {
     @Query("SELECT t.* FROM tag t INNER JOIN media_tag mt ON t.id = mt.tagId WHERE mt.mediaId = :mediaId ORDER BY t.name")
     fun tagsForMedia(mediaId: Long): Flow<List<TagEntity>>
 
-    @Query("SELECT mt.mediaId FROM media_tag mt INNER JOIN tag t ON t.id = mt.tagId WHERE LOWER(t.name) LIKE '%' || LOWER(:query) || '%'")
-    suspend fun findMediaIdsByTagQuery(query: String): List<Long>
+    @Query("SELECT DISTINCT mt.mediaId FROM media_tag mt INNER JOIN tag t ON t.id = mt.tagId INNER JOIN tag_fts ON t.rowid = tag_fts.rowid WHERE tag_fts MATCH :ftsQuery")
+    suspend fun findMediaIdsByTagFts(ftsQuery: String): List<Long>
+
+    suspend fun findMediaIdsByTagQuery(query: String): List<Long> {
+        val tokens = Regex("[\\p{L}\\p{N}_]+").findAll(query).map { "${it.value}*" }.toList()
+        if (tokens.isEmpty()) return emptyList()
+        return runCatching { findMediaIdsByTagFts(tokens.joinToString(" ")) }
+            .getOrDefault(emptyList())
+    }
 
     @Query("SELECT mt.mediaId FROM media_tag mt INNER JOIN tag t ON t.id = mt.tagId WHERE LOWER(t.name) = LOWER(:name)")
     suspend fun findMediaIdsByExactTag(name: String): List<Long>
@@ -418,9 +463,6 @@ interface OcrDao {
     @Query("SELECT * FROM ocr_index WHERE mediaId = :mediaId LIMIT 1")
     suspend fun get(mediaId: Long): OcrIndexEntity?
 
-    @Query("SELECT mediaId FROM ocr_index WHERE LOWER(extractedText) LIKE '%' || LOWER(:query) || '%'")
-    suspend fun searchIdsLike(query: String): List<Long>
-
     @Query("SELECT ocr_index.mediaId FROM ocr_index INNER JOIN ocr_fts ON ocr_index.mediaId = ocr_fts.rowid WHERE ocr_fts MATCH :ftsQuery")
     suspend fun searchIdsFts(ftsQuery: String): List<Long>
 
@@ -428,7 +470,19 @@ interface OcrDao {
         val tokens = Regex("[\\p{L}\\p{N}_]+").findAll(query).map { "${it.value}*" }.toList()
         if (tokens.isEmpty()) return emptyList()
         return runCatching { searchIdsFts(tokens.joinToString(" ")) }
-            .getOrElse { searchIdsLike(query) }
+            .getOrDefault(emptyList())
+    }
+
+    @Query("SELECT mediaId FROM ocr_index WHERE mediaId IN (:ids)")
+    suspend fun existingIdsBatch(ids: List<Long>): List<Long>
+
+    suspend fun existingIdsChunked(ids: Collection<Long>): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val out = HashSet<Long>()
+        ids.distinct().chunked(500).forEach { chunk ->
+            out.addAll(existingIdsBatch(chunk))
+        }
+        return out
     }
 
     @Query("SELECT COUNT(*) FROM ocr_index WHERE extractedText != ''")
@@ -479,14 +533,119 @@ interface MediaAssetDao {
     @Query("SELECT mediaStoreId FROM media_asset WHERE capturedByFar = 1")
     suspend fun allIdsWithCapturedByFar(): List<Long>
 
-    @Query("DELETE FROM media_asset WHERE lastSeenAt < :cutoffMs")
-    suspend fun deleteNotSeenSince(cutoffMs: Long): Int
+    @Query("SELECT * FROM media_asset")
+    suspend fun allSnapshot(): List<MediaAssetEntity>
+
+    @Query("SELECT * FROM media_asset WHERE availability = 'MISSING'")
+    suspend fun missingAssets(): List<MediaAssetEntity>
+
+    @Query("SELECT * FROM media_asset WHERE availability = 'MISSING'")
+    fun missingAssetsFlow(): Flow<List<MediaAssetEntity>>
+
+    @Query("UPDATE media_asset SET availability = :availability WHERE mediaStoreId = :id")
+    suspend fun updateAvailability(id: Long, availability: String)
+
+    @Query("UPDATE media_asset SET availability = 'MISSING' WHERE lastSeenAt < :cutoffMs AND mediaStoreId IN (SELECT mediaId FROM album_media UNION SELECT mediaId FROM favorite UNION SELECT mediaId FROM media_tag UNION SELECT mediaId FROM edit_recipe)")
+    suspend fun markReferencedMissingNotSeenSince(cutoffMs: Long): Int
+
+    @Query("DELETE FROM media_asset WHERE lastSeenAt < :cutoffMs AND mediaStoreId NOT IN (SELECT mediaId FROM album_media UNION SELECT mediaId FROM favorite UNION SELECT mediaId FROM media_tag UNION SELECT mediaId FROM edit_recipe)")
+    suspend fun deleteUnreferencedNotSeenSince(cutoffMs: Long): Int
+
+    @androidx.room.Transaction
+    suspend fun deleteNotSeenSince(cutoffMs: Long): Int {
+        markReferencedMissingNotSeenSince(cutoffMs)
+        return deleteUnreferencedNotSeenSince(cutoffMs)
+    }
 
     @Query("SELECT COUNT(*) FROM media_asset")
     suspend fun count(): Int
 
-    @Query("DELETE FROM media_asset WHERE mediaStoreId NOT IN (:activeIds)")
-    suspend fun deleteMissing(activeIds: List<Long>)
+    @Query("SELECT media_asset.mediaStoreId FROM media_asset INNER JOIN media_asset_fts ON media_asset.rowid = media_asset_fts.rowid WHERE media_asset_fts MATCH :ftsQuery")
+    suspend fun searchIdsFts(ftsQuery: String): List<Long>
+
+    suspend fun searchIdsByNameOrPath(query: String): List<Long> {
+        val tokens = Regex("[\\p{L}\\p{N}_]+").findAll(query).map { "${it.value}*" }.toList()
+        if (tokens.isEmpty()) return emptyList()
+        return runCatching { searchIdsFts(tokens.joinToString(" ")) }.getOrDefault(emptyList())
+    }
+
+    @Query("SELECT mediaStoreId FROM media_asset ORDER BY mediaStoreId ASC LIMIT :limit OFFSET :offset")
+    suspend fun pageIds(limit: Int, offset: Int): List<Long>
+
+    @Query("DELETE FROM media_asset WHERE mediaStoreId IN (:ids)")
+    suspend fun deleteByIdsBatch(ids: List<Long>)
+
+    @androidx.room.Transaction
+    suspend fun deleteMissing(activeIds: Collection<Long>) {
+        val activeSet = if (activeIds is Set<Long>) activeIds else activeIds.toHashSet()
+        val toDelete = ArrayList<Long>()
+        var offset = 0
+        val step = 1000
+        while (true) {
+            val page = pageIds(step, offset)
+            if (page.isEmpty()) break
+            for (id in page) {
+                if (id !in activeSet) toDelete += id
+            }
+            if (page.size < step) break
+            offset += page.size
+        }
+        toDelete.chunked(500).forEach { chunk ->
+            deleteByIdsBatch(chunk)
+        }
+    }
+}
+
+@Dao
+interface SelectionSessionDao {
+    @Query("SELECT mediaId FROM selection_session WHERE sessionId = :sessionId ORDER BY addedAt ASC, mediaId ASC")
+    fun observeIds(sessionId: String): Flow<List<Long>>
+
+    @Query("SELECT COUNT(*) FROM selection_session WHERE sessionId = :sessionId")
+    fun countFlow(sessionId: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM selection_session WHERE sessionId = :sessionId")
+    suspend fun count(sessionId: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM selection_session WHERE sessionId = :sessionId AND mediaId = :mediaId)")
+    suspend fun contains(sessionId: String, mediaId: Long): Boolean
+
+    @Query("SELECT mediaId FROM selection_session WHERE sessionId = :sessionId ORDER BY addedAt ASC, mediaId ASC")
+    suspend fun allIds(sessionId: String): List<Long>
+
+    @Query("SELECT mediaId FROM selection_session WHERE sessionId = :sessionId ORDER BY mediaId ASC LIMIT :limit OFFSET :offset")
+    suspend fun pageIds(sessionId: String, limit: Int, offset: Int): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertBatch(items: List<SelectionSessionEntity>)
+
+    @Query("DELETE FROM selection_session WHERE sessionId = :sessionId AND mediaId IN (:ids)")
+    suspend fun deleteBatch(sessionId: String, ids: List<Long>)
+
+    @Query("DELETE FROM selection_session WHERE sessionId = :sessionId")
+    suspend fun clearSession(sessionId: String)
+
+    @androidx.room.Transaction
+    suspend fun addChunked(sessionId: String, ids: Collection<Long>, addedAt: Long = System.currentTimeMillis()) {
+        if (ids.isEmpty()) return
+        ids.distinct().chunked(500).forEach { chunk ->
+            insertBatch(chunk.map { SelectionSessionEntity(sessionId, it, addedAt) })
+        }
+    }
+
+    @androidx.room.Transaction
+    suspend fun removeChunked(sessionId: String, ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        ids.distinct().chunked(500).forEach { chunk ->
+            deleteBatch(sessionId, chunk)
+        }
+    }
+
+    @androidx.room.Transaction
+    suspend fun replaceAllChunked(sessionId: String, ids: Collection<Long>, addedAt: Long = System.currentTimeMillis()) {
+        clearSession(sessionId)
+        addChunked(sessionId, ids, addedAt)
+    }
 }
 
 @Dao
@@ -567,6 +726,7 @@ interface IdentityDocDao {
         AlbumMediaRef::class,
         FavoriteEntity::class,
         TagEntity::class,
+        TagFtsEntity::class,
         MediaTagRef::class,
         ExcludedFolder::class,
         RecentView::class,
@@ -579,6 +739,8 @@ interface IdentityDocDao {
         OcrIndexEntity::class,
         OcrFtsEntity::class,
         MediaAssetEntity::class,
+        MediaAssetFtsEntity::class,
+        SelectionSessionEntity::class,
         FolderRuleEntity::class,
         ScanCheckpointEntity::class,
         QuarantineItemEntity::class,
@@ -586,7 +748,7 @@ interface IdentityDocDao {
         VaultItemEntity::class,
         IdentityDocEntity::class,
     ],
-    version = 3,
+    version = 5,
     exportSchema = true,
 )
 abstract class FarDatabase : RoomDatabase() {
@@ -601,6 +763,7 @@ abstract class FarDatabase : RoomDatabase() {
     abstract fun ocr(): OcrDao
     abstract fun savedSearches(): SavedSearchDao
     abstract fun mediaAssets(): MediaAssetDao
+    abstract fun selectionSessions(): SelectionSessionDao
     abstract fun folderRules(): FolderRuleDao
     abstract fun scanCheckpoints(): ScanCheckpointDao
     abstract fun quarantine(): QuarantineDao
@@ -768,10 +931,49 @@ abstract class FarDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `media_asset` ADD COLUMN `availability` TEXT NOT NULL DEFAULT 'PRESENT'")
+            }
+        }
+
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `selection_session` (
+                        `sessionId` TEXT NOT NULL,
+                        `mediaId` INTEGER NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`sessionId`, `mediaId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_selection_session_sessionId` ON `selection_session` (`sessionId`)")
+
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `media_asset_fts` USING FTS4(`displayName` TEXT NOT NULL, `relativePath` TEXT NOT NULL, content=`media_asset`)")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_media_asset_fts_BEFORE_UPDATE BEFORE UPDATE ON `media_asset` BEGIN DELETE FROM `media_asset_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_media_asset_fts_BEFORE_DELETE BEFORE DELETE ON `media_asset` BEGIN DELETE FROM `media_asset_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_media_asset_fts_AFTER_UPDATE AFTER UPDATE ON `media_asset` BEGIN INSERT INTO `media_asset_fts`(`docid`, `displayName`, `relativePath`) VALUES (NEW.`rowid`, NEW.`displayName`, NEW.`relativePath`); END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_media_asset_fts_AFTER_INSERT AFTER INSERT ON `media_asset` BEGIN INSERT INTO `media_asset_fts`(`docid`, `displayName`, `relativePath`) VALUES (NEW.`rowid`, NEW.`displayName`, NEW.`relativePath`); END")
+                db.execSQL("INSERT INTO `media_asset_fts`(`media_asset_fts`) VALUES('rebuild')")
+
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `tag_fts` USING FTS4(`name` TEXT NOT NULL, content=`tag`)")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_tag_fts_BEFORE_UPDATE BEFORE UPDATE ON `tag` BEGIN DELETE FROM `tag_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_tag_fts_BEFORE_DELETE BEFORE DELETE ON `tag` BEGIN DELETE FROM `tag_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_tag_fts_AFTER_UPDATE AFTER UPDATE ON `tag` BEGIN INSERT INTO `tag_fts`(`docid`, `name`) VALUES (NEW.`rowid`, NEW.`name`); END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_tag_fts_AFTER_INSERT AFTER INSERT ON `tag` BEGIN INSERT INTO `tag_fts`(`docid`, `name`) VALUES (NEW.`rowid`, NEW.`name`); END")
+                db.execSQL("INSERT INTO `tag_fts`(`tag_fts`) VALUES('rebuild')")
+            }
+        }
+
+        const val CURRENT_VERSION = 5
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+
         fun get(ctx: Context): FarDatabase = instance ?: synchronized(this) {
             val appCtx = ctx.applicationContext
             instance ?: Room.databaseBuilder(appCtx, FarDatabase::class.java, "far.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(*ALL_MIGRATIONS)
                 .openHelperFactory(RecoveringOpenHelperFactory(appCtx, FrameworkSQLiteOpenHelperFactory()))
                 .build().also { instance = it }
         }
@@ -789,9 +991,30 @@ private class RecoveringOpenHelperFactory(
     private val delegate: SupportSQLiteOpenHelper.Factory,
 ) : SupportSQLiteOpenHelper.Factory {
     override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
-        val initial = delegate.create(configuration)
-        return RecoveringOpenHelper(appContext, configuration.name, initial) {
-            delegate.create(configuration)
+        val origCallback = configuration.callback
+        val nonDestructiveCallback = object : SupportSQLiteOpenHelper.Callback(origCallback.version) {
+            override fun onConfigure(db: SupportSQLiteDatabase) = origCallback.onConfigure(db)
+            override fun onCreate(db: SupportSQLiteDatabase) = origCallback.onCreate(db)
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                origCallback.onUpgrade(db, oldVersion, newVersion)
+            override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                origCallback.onDowngrade(db, oldVersion, newVersion)
+            override fun onOpen(db: SupportSQLiteDatabase) = origCallback.onOpen(db)
+            override fun onCorruption(db: SupportSQLiteDatabase) {
+                // Never delegate to Room/DefaultDatabaseErrorHandler (which calls deleteDatabase).
+                // Throw so RecoveringOpenHelper executes non-destructive snapshot + salvage recovery.
+                throw android.database.sqlite.SQLiteDatabaseCorruptException("SQLite corruption callback intercepted")
+            }
+        }
+        val safeConfig = SupportSQLiteOpenHelper.Configuration.builder(configuration.context)
+            .name(configuration.name)
+            .callback(nonDestructiveCallback)
+            .noBackupDirectory(configuration.useNoBackupDirectory)
+            .allowDataLossOnRecovery(false)
+            .build()
+        val initial = delegate.create(safeConfig)
+        return RecoveringOpenHelper(appContext, safeConfig.name, initial) {
+            delegate.create(safeConfig)
         }
     }
 }
@@ -804,6 +1027,18 @@ private class RecoveringOpenHelper(
 ) : SupportSQLiteOpenHelper {
     @Volatile
     private var current: SupportSQLiteOpenHelper = initial
+
+    @Volatile
+    private var preOpenChecked: Boolean = false
+
+    @Volatile
+    private var pendingMigrationSnapshotDir: File? = null
+
+    @Volatile
+    private var pendingHeaderSalvageDump: SalvageDump? = null
+
+    @Volatile
+    private var pendingHeaderSalvageCause: Throwable? = null
 
     override val databaseName: String?
         get() = current.databaseName
@@ -818,9 +1053,77 @@ private class RecoveringOpenHelper(
     override val readableDatabase: SupportSQLiteDatabase
         get() = openSafely { it.readableDatabase }
 
+    @Synchronized
+    private fun prepareBeforeFirstOpen() {
+        if (preOpenChecked) return
+        preOpenChecked = true
+        val name = dbName?.takeIf { it.isNotBlank() } ?: return
+        val dbFile = appContext.getDatabasePath(name)
+        if (!dbFile.exists()) return
+
+        if (DbRecoveryEngine.isGenuineNewerRoomDatabase(dbFile, FarDatabase.CURRENT_VERSION)) {
+            val dbVer = DbRecoveryEngine.readSqliteHeaderVersion(dbFile) ?: 0
+            DbRecoveryStateBus.publish(DbRecoveryPhase.DowngradeBlocked(dbVer, FarDatabase.CURRENT_VERSION))
+            throw DowngradeRefusedException(dbVer, FarDatabase.CURRENT_VERSION)
+        }
+
+        val headerVersion = DbRecoveryEngine.readSqliteHeaderVersion(dbFile)
+        if (headerVersion == null) {
+            val cause = android.database.sqlite.SQLiteDatabaseCorruptException("Invalid or truncated SQLite header")
+            LocalDiagnostics.recordEvent(appContext, "FG-DB-REC", "pre_open_header", cause.javaClass.simpleName)
+            runCatching { current.close() }
+            pendingHeaderSalvageDump = DbRecoveryEngine.snapshotAndSalvage(
+                ctx = appContext,
+                dbFile = dbFile,
+                currentVersion = FarDatabase.CURRENT_VERSION,
+                cause = cause,
+            )
+            pendingHeaderSalvageCause = cause
+            current = recreate()
+            return
+        }
+
+        if (headerVersion in 1 until FarDatabase.CURRENT_VERSION) {
+            when (
+                val snap = DbSnapshotManager.createSnapshot(
+                    ctx = appContext,
+                    dbFile = dbFile,
+                    fromVersion = headerVersion,
+                    toVersion = FarDatabase.CURRENT_VERSION,
+                    reason = "migration_${headerVersion}_to_${FarDatabase.CURRENT_VERSION}",
+                )
+            ) {
+                is FarResult.Ok -> pendingMigrationSnapshotDir = snap.value.snapshotDir
+                is FarResult.Err -> if (snap.error is FarError.StorageFull) {
+                    DbRecoveryStateBus.publish(DbRecoveryPhase.SnapshotStorageFull(snap.error))
+                    throw SnapshotStorageFullException(snap.error)
+                }
+            }
+        }
+    }
+
     private fun openSafely(op: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase): SupportSQLiteDatabase {
+        prepareBeforeFirstOpen()
         return try {
-            op(current)
+            val db = op(current)
+            val dump = pendingHeaderSalvageDump
+            if (dump != null) {
+                val cause = pendingHeaderSalvageCause
+                    ?: android.database.sqlite.SQLiteDatabaseCorruptException("Invalid or truncated SQLite header")
+                pendingHeaderSalvageDump = null
+                pendingHeaderSalvageCause = null
+                DbRecoveryEngine.restoreAndWriteReport(appContext, db, dump, cause)
+            }
+            val snapDir = pendingMigrationSnapshotDir
+            if (snapDir != null && db.version == FarDatabase.CURRENT_VERSION) {
+                pendingMigrationSnapshotDir = null
+                DbSnapshotManager.markMigrationSucceeded(appContext, snapDir, FarDatabase.CURRENT_VERSION)
+            }
+            db
+        } catch (e: DowngradeRefusedException) {
+            throw e
+        } catch (e: SnapshotStorageFullException) {
+            throw e
         } catch (e: IllegalStateException) {
             recover(e, op)
         } catch (e: SQLiteException) {
@@ -829,10 +1132,10 @@ private class RecoveringOpenHelper(
     }
 
     /**
-     * Non-destructive database salvage:
-     * 1. Checkpoint WAL if readable, then archive existing DB files to `filesDir/db_corrupt/` (max 3 snapshots).
-     * 2. Salvage surviving user metadata rows (albums, favorites, tags, rules, recipes, saved searches) read-only.
-     * 3. Recreate clean v2 schema and restore salvaged rows atomically.
+     * Non-destructive database salvage via [DbRecoveryEngine]:
+     * 1. Checkpoint WAL and copy DB/WAL/SHM to `filesDir/snapshots/far-YYYYMMDD-HHMMSS/`.
+     * 2. Run `PRAGMA integrity_check` read-only and dump salvageable rows + JSON sidecar.
+     * 3. Build fresh schema, import validated rows, write [RecoveryReport], and publish UI summary.
      */
     @Synchronized
     private fun recover(
@@ -840,133 +1143,35 @@ private class RecoveringOpenHelper(
         op: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase,
     ): SupportSQLiteDatabase {
         return try {
-            op(current)
+            val db = op(current)
+            val snapDir = pendingMigrationSnapshotDir
+            if (snapDir != null && db.version == FarDatabase.CURRENT_VERSION) {
+                pendingMigrationSnapshotDir = null
+                DbSnapshotManager.markMigrationSucceeded(appContext, snapDir, FarDatabase.CURRENT_VERSION)
+            }
+            db
+        } catch (e: DowngradeRefusedException) {
+            throw e
+        } catch (e: SnapshotStorageFullException) {
+            throw e
         } catch (_: Throwable) {
             LocalDiagnostics.recordEvent(appContext, "FG-DB-REC", "room_open", cause.javaClass.simpleName)
             runCatching { current.close() }
-            val salvaged = backupAndSalvage(cause)
+            val name = dbName?.takeIf { it.isNotBlank() }
+            val dump = if (name != null) {
+                DbRecoveryEngine.snapshotAndSalvage(
+                    ctx = appContext,
+                    dbFile = appContext.getDatabasePath(name),
+                    currentVersion = FarDatabase.CURRENT_VERSION,
+                    cause = cause,
+                )
+            } else {
+                SalvageDump(emptyMap(), emptyMap(), false, emptyList(), null, null, null, System.currentTimeMillis())
+            }
             current = recreate()
             val freshDb = op(current)
-            restoreSalvaged(freshDb, salvaged)
+            DbRecoveryEngine.restoreAndWriteReport(appContext, freshDb, dump, cause)
             freshDb
-        }
-    }
-
-    private data class SalvagedMetadata(
-        val tableRows: Map<String, List<ContentValues>>,
-    )
-
-    private fun backupAndSalvage(cause: Throwable): SalvagedMetadata {
-        if (dbName.isNullOrBlank()) return SalvagedMetadata(emptyMap())
-        val dbFile = appContext.getDatabasePath(dbName)
-        if (!dbFile.exists()) return SalvagedMetadata(emptyMap())
-
-        // 1. Best-effort WAL checkpoint on existing DB before backing up
-        runCatching {
-            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
-                raw.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)?.use { it.moveToFirst() }
-            }
-        }
-
-        // 2. Archive corrupt/incompatible DB file instead of blind deletion
-        val backupDir = File(appContext.filesDir, "db_corrupt").apply { mkdirs() }
-        val stamp = System.currentTimeMillis()
-        val backupDb = File(backupDir, "${stamp}_$dbName")
-        runCatching {
-            dbFile.copyTo(backupDb, overwrite = true)
-            File("${dbFile.absolutePath}-wal").takeIf { it.exists() }?.copyTo(File("${backupDb.absolutePath}-wal"), overwrite = true)
-            File("${dbFile.absolutePath}-shm").takeIf { it.exists() }?.copyTo(File("${backupDb.absolutePath}-shm"), overwrite = true)
-            backupDir.listFiles { f -> f.name.endsWith("_$dbName") }
-                ?.sortedByDescending { it.lastModified() }
-                ?.drop(3)
-                ?.forEach { old ->
-                    old.delete()
-                    File("${old.absolutePath}-wal").delete()
-                    File("${old.absolutePath}-shm").delete()
-                }
-        }
-
-        // 3. Salvage user metadata read-only before clearing primary DB path for fresh rebuild
-        val salvageTables = listOf(
-            "album",
-            "album_media",
-            "favorite",
-            "tag",
-            "media_tag",
-            "excluded_folder",
-            "saved_search",
-            "folder_grant",
-            "file_favorite",
-            "edit_recipe",
-            "folder_rule",
-            "vault_item",
-            "identity_doc",
-        )
-        val salvaged = LinkedHashMap<String, List<ContentValues>>()
-        var totalRows = 0
-        runCatching {
-            SQLiteDatabase.openDatabase(backupDb.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { ro ->
-                val existingTables = HashSet<String>()
-                ro.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null)?.use { c ->
-                    while (c.moveToNext()) existingTables += c.getString(0)
-                }
-                for (table in salvageTables) {
-                    if (table !in existingTables) continue
-                    val list = ArrayList<ContentValues>()
-                    runCatching {
-                        ro.rawQuery("SELECT * FROM `$table`", null)?.use { c ->
-                            val cols = c.columnNames
-                            while (c.moveToNext()) {
-                                val cv = ContentValues()
-                                for (i in cols.indices) {
-                                    when (c.getType(i)) {
-                                        android.database.Cursor.FIELD_TYPE_NULL -> cv.putNull(cols[i])
-                                        android.database.Cursor.FIELD_TYPE_INTEGER -> cv.put(cols[i], c.getLong(i))
-                                        android.database.Cursor.FIELD_TYPE_FLOAT -> cv.put(cols[i], c.getDouble(i))
-                                        android.database.Cursor.FIELD_TYPE_STRING -> cv.put(cols[i], c.getString(i))
-                                        android.database.Cursor.FIELD_TYPE_BLOB -> cv.put(cols[i], c.getBlob(i))
-                                    }
-                                }
-                                list += cv
-                            }
-                        }
-                    }
-                    if (list.isNotEmpty()) {
-                        salvaged[table] = list
-                        totalRows += list.size
-                    }
-                }
-            }
-        }
-
-        // Remove primary DB path so SQLiteOpenHelper cleanly builds the current schema, keeping the backup snapshot intact
-        runCatching {
-            dbFile.delete()
-            File("${dbFile.absolutePath}-wal").delete()
-            File("${dbFile.absolutePath}-shm").delete()
-            File("${dbFile.absolutePath}-journal").delete()
-        }
-
-        runCatching {
-            File(appContext.filesDir, "last_db_recovery.txt").writeText(
-                "$stamp|reason=${cause.javaClass.simpleName}|salvagedRows=$totalRows|backup=${backupDb.name}"
-            )
-        }
-        return SalvagedMetadata(salvaged)
-    }
-
-    private fun restoreSalvaged(target: SupportSQLiteDatabase, salvaged: SalvagedMetadata) {
-        if (salvaged.tableRows.isEmpty()) return
-        target.beginTransaction()
-        try {
-            for ((table, rows) in salvaged.tableRows) {
-                for (cv in rows) {
-                    runCatching { target.insert(table, SQLiteDatabase.CONFLICT_IGNORE, cv) }
-                }
-            }
-            target.setTransactionSuccessful()
-        } finally {
-            target.endTransaction()
         }
     }
 

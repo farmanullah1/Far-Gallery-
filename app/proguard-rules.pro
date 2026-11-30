@@ -12,10 +12,18 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Room database, migrations, and generated implementations
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-dontwarn androidx.room.paging.**
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Kotlin Serialization & Coroutines metadata
+-keepattributes *Annotation*,InnerClasses,Signature
+-dontwarn kotlinx.coroutines.**
+
+# Keep CameraX / Media3 / ML Kit reflection entry points
+-keep class androidx.camera.** { *; }
+-keep class androidx.media3.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.datatransport.**
+

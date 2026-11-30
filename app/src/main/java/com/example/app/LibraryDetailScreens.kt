@@ -83,6 +83,7 @@ import com.example.R
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.safeParseMediaUri
+import com.example.core.common.userTitle
 import com.example.core.database.AlbumEntity
 import com.example.core.database.FolderRuleEntity
 import com.example.core.database.TagEntity
@@ -909,7 +910,7 @@ fun FilesTab(
                                         scope.launch {
                                             when (val res = fvm.computeSha256(fileUri)) {
                                                 is FarResult.Ok -> sha256 = res.value
-                                                is FarResult.Err -> message = "Couldn't compute checksum (${res.error.code})."
+                                                is FarResult.Err -> message = "Couldn't compute checksum: ${res.error.userTitle()}."
                                             }
                                             hashing = false
                                         }

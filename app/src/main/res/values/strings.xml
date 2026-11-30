@@ -192,8 +192,16 @@
     <string name="err_hardware_summary">The device hardware isn\'t ready right now.</string>
     <string name="err_model_title">On-device model unavailable</string>
     <string name="err_model_summary">The offline recognition model isn\'t ready yet.</string>
+    <string name="err_conflict_title">Item already exists</string>
+    <string name="err_conflict_summary">Another file with this name already exists here.</string>
     <string name="err_unknown_title">Unexpected problem</string>
     <string name="err_unknown_summary">Something went wrong, but your original files were not modified.</string>
+    <string name="action_try_again">Try again</string>
+    <string name="action_open_settings">Open Settings</string>
+    <string name="action_choose_folder">Choose folder</string>
+    <string name="action_free_space">Manage storage</string>
+    <string name="action_resolve_conflict">Review conflict</string>
+    <string name="error_showcase_title">Error state gallery</string>
 
     <!-- Shared Progress & Controls -->
     <string name="progress_count_of">%1$d of %2$d</string>
@@ -579,4 +587,27 @@
     <string name="diagnostics_save_local">Save .txt file</string>
     <string name="diagnostics_saved_local">Saved diagnostics report to Downloads/Far Gallery</string>
     <string name="diagnostics_save_failed">Couldn\'t save diagnostics file</string>
+
+    <!-- Database Recovery & Metadata Preservation (P04) -->
+    <string name="db_recovery_in_progress_title">Restoring your library data</string>
+    <string name="db_recovery_in_progress_body">We’re safely checking your saved albums, tags, and edits. Your photos and videos have not been touched.</string>
+    <string name="db_recovery_done_title">Your library data is ready</string>
+    <string name="db_recovery_summary_recovered">Recovered %1$s albums, %2$s tags, %3$s edits.</string>
+    <string name="db_recovery_summary_lost">%1$s item(s) couldn’t be recovered.</string>
+    <string name="db_recovery_summary_none_lost">All saved items were restored safely.</string>
+    <string name="db_recovery_view_details">View details</string>
+    <string name="db_recovery_hide_details">Hide details</string>
+    <string name="db_recovery_continue">Continue</string>
+    <string name="db_recovery_table_row">%1$s: %2$d restored · %3$d not recovered</string>
+    <string name="db_downgrade_title">Newer library version detected</string>
+    <string name="db_downgrade_body">This library database (v%1$d) was created by a newer version of Far Gallery than this build (v%2$d). Nothing was modified or deleted—update the app to open it safely.</string>
+    <string name="db_snapshot_full_title">Not enough space for upgrade backup</string>
+    <string name="db_snapshot_full_body">Far Gallery pauses database upgrades when storage is too low to protect your albums and tags. Free up space and try again.</string>
+    <string name="settings_recovery_report_button">View last library recovery report</string>
+    <string name="settings_backup_imported_details">Restored %1$d albums, %2$d favorites, %3$d tags (%4$d relinked, %5$d missing)</string>
+
+    <!-- Performance Guardrails & Disk Cache (P05) -->
+    <string name="settings_disk_cache_limit">Thumbnail disk cache limit</string>
+    <string name="settings_disk_cache_value">%1$d MB</string>
+    <string name="settings_debug_fixtures_button">Open scale &amp; fault fixtures (Debug)</string>
 </resources>

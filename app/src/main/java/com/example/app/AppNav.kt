@@ -70,7 +70,11 @@ import com.example.R
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.safeParseMediaUri
+import com.example.core.common.userSummary
 import com.example.core.common.userTitle
+import com.example.core.database.DbRecoveryEngine
+import com.example.core.database.DbRecoveryPhase
+import com.example.core.database.DbRecoveryStateBus
 import com.example.core.database.EditRecipe
 import com.example.core.database.FarDatabase
 import com.example.core.database.OperationRecord
@@ -119,11 +123,12 @@ import com.example.feature.editor.EditState
 import com.example.feature.editor.PdfExporter
 import com.example.feature.gallery.GalleryItem
 import com.example.feature.gallery.GalleryScreen
-import com.example.feature.onboarding.OnboardingScreen
+import com.example.feature.onboarding.OnboardingScreen
+import com.example.feature.recovery.DbRecoveryHostScreen
 import com.example.feature.settings.SettingsScreen
 import com.example.feature.storage.StorageAnalyzerScreen
 import com.example.feature.storage.TrashManagerScreen
-import com.example.feature.vault.VaultScreen
+
 import com.example.feature.video.FrameGrabber
 import com.example.feature.video.TrimPanel
 import com.example.feature.video.VideoPlayer
@@ -164,7 +169,8 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
     val settings by vm.settings.collectAsState()
     val s = settings ?: return
     val access by vm.access.collectAsState()
-    val safeMode by vm.safeMode.collectAsState()
+    val safeMode by vm.safeMode.collectAsState()
+    val dbRecoveryPhase by DbRecoveryStateBus.phase.collectAsState()
     val route by vm.route.collectAsState()
     val incoming by vm.incoming.collectAsState()
     val ctx = LocalContext.current
@@ -176,6 +182,8 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         onDispose { owner.lifecycle.removeObserver(o) }
     }
 
+    LaunchedEffect(s.diskCacheMb) { com.example.core.common.FarCacheManager.applyDiskCacheSize(ctx, s.diskCacheMb) }
+
     FarTheme(
         mode = s.theme,
         accent = FarPalette.curated.getOrElse(s.accentIndex) { FarPalette.Slate },
@@ -252,6 +260,15 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         var comparePickerSourceId by remember { mutableStateOf<Long?>(null) }
         var quickShareTargets by remember { mutableStateOf<List<Uri>?>(null) }
 
+        LaunchedEffect(ctx) {
+            val pendingReport = withContext(Dispatchers.IO) {
+                DbRecoveryEngine.loadUnacknowledgedReport(ctx)
+            }
+            if (pendingReport != null && DbRecoveryStateBus.phase.value is DbRecoveryPhase.Idle) {
+                DbRecoveryStateBus.publish(DbRecoveryPhase.Completed(pendingReport))
+            }
+        }
+
         LaunchedEffect(access, safeMode) {
             if (access != Access.None && !safeMode) {
                 withContext(Dispatchers.IO) {
@@ -321,9 +338,17 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) {
                 scope.launch {
-                    toast = when (val res = com.example.core.database.MetadataBackup.exportToUri(ctx, db, uri)) {
+                    val subset = mapOf(
+                        "albumSort" to s.albumSort.name,
+                        "gridColumns" to s.gridColumns,
+                        "memoriesEnabled" to s.memoriesEnabled,
+                        "ocrEnabled" to s.ocrEnabled,
+                        "resumeVideo" to s.resumeVideo,
+                        "stripLocationOnShare" to s.stripLocationOnShare,
+                    )
+                    toast = when (val res = com.example.core.database.MetadataBackup.exportToUri(ctx, db, uri, subset)) {
                         is FarResult.Ok -> ctx.getString(R.string.settings_backup_exported)
-                        is FarResult.Err -> "${ctx.getString(R.string.settings_backup_failed)} (${res.error.code})"
+                        is FarResult.Err -> "${ctx.getString(R.string.settings_backup_failed)}. ${res.error.userSummary()}"
                     }
                 }
             }
@@ -332,13 +357,27 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
             if (uri != null) {
                 scope.launch {
                     toast = when (val res = com.example.core.database.MetadataBackup.importFromUri(ctx, db, uri)) {
-                        is FarResult.Ok -> ctx.getString(
-                            R.string.settings_backup_imported,
-                            res.value.albums,
-                            res.value.favorites,
-                            res.value.tags,
-                        )
-                        is FarResult.Err -> "${ctx.getString(R.string.settings_backup_failed)} (${res.error.code})"
+                        is FarResult.Ok -> {
+                            val sum = res.value
+                            if (sum.relinkedByFallback > 0 || sum.missingOrphans > 0) {
+                                ctx.getString(
+                                    R.string.settings_backup_imported_details,
+                                    sum.albums,
+                                    sum.favorites,
+                                    sum.tags,
+                                    sum.relinkedByFallback,
+                                    sum.missingOrphans,
+                                )
+                            } else {
+                                ctx.getString(R.string.settings_backup_imported, sum.albums, sum.favorites, sum.tags)
+                            }
+                        }
+
+
+
+
+
+                        is FarResult.Err -> "${ctx.getString(R.string.settings_backup_failed)}. ${res.error.userSummary()}"
                     }
                 }
             }
@@ -419,7 +458,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         }
                         nav.navigate("viewer")
                     } else if (res.rejected.isNotEmpty()) {
-                        toast = "Couldn't open item (${res.rejected.first().second.code})"
+                        toast = res.rejected.first().second.userTitle()
                     }
                     vm.consumeRoute()
                 }
@@ -437,7 +476,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                     val effectiveSizeFilter = if (sizeFilter != SizeFilter.Any) sizeFilter else (parsed.inferredSizeFilter ?: SizeFilter.Any)
 
                     val termSets: List<Set<Long>> = parsed.textTerms.map { term ->
-                        val nameMatches = libraryRows.filter { it.name.contains(term, ignoreCase = true) }.map { it.id }
+                        val nameMatches = if (db.mediaAssets().count() > 0) db.mediaAssets().searchIdsByNameOrPath(term) else libraryRows.filter { it.name.contains(term, ignoreCase = true) }.map { it.id }
                         val tagMatches = db.tags().findMediaIdsByTagQuery(term)
                         val ocrMatches = if (s.ocrEnabled) db.ocr().searchIds(term) else emptyList()
                         (nameMatches + tagMatches + ocrMatches).toSet()
@@ -747,7 +786,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                                 SystemCollection.Duplicates -> nav.navigate("duplicates")
                                                                 SystemCollection.RecentlyDeleted -> nav.navigate("collection/trash")
                                                                 SystemCollection.ExcludedFolders -> nav.navigate("excluded")
-                                                                SystemCollection.Vault -> nav.navigate("vault")
+
                                                             }
                                                         },
                                                         onCreateAlbum = { name -> gvm.createAlbum(name) },
@@ -1708,7 +1747,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                         is FarResult.Err -> {
                                             saving = false
                                             LocalDiagnostics.recordEvent(ctx, res.error.code, "editor_save_split", res.error.userTitle())
-                                            toast = "Couldn't save (${res.error.code}). Original is untouched."
+                                            toast = "Couldn't save. ${res.error.userSummary()}"
                                         }
                                     }
                                 }
@@ -1739,7 +1778,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                         is FarResult.Err -> {
                                             saving = false
                                             LocalDiagnostics.recordEvent(ctx, res.error.code, "editor_save", res.error.userTitle())
-                                            toast = "Couldn't save (${res.error.code}). Original is untouched."
+                                            toast = "Couldn't save. ${res.error.userSummary()}"
                                         }
                                     }
                                 }
@@ -1802,6 +1841,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             },
                             onClearCache = {
                                 scope.launch(Dispatchers.IO) {
+                                    com.example.core.common.FarCacheManager.clearAll(ctx)
                                     ctx.cacheDir.deleteRecursively()
                                     videoPosStore.clear()
                                     withContext(Dispatchers.Main) {
@@ -1817,7 +1857,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             },
                             onManageAccess = { permLauncher.launch(Permissions.mediaPermissions()) },
                             onOpenStorage = { nav.navigate("storage") },
-                            onOpenVault = { nav.navigate("vault") },
+
                             onExportMetadataBackup = {
                                 exportBackupLauncher.launch("far-gallery-metadata-${System.currentTimeMillis()}.json")
                             },
@@ -1829,31 +1869,37 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             onClearQuarantine = { gvm.clearQuarantine() },
                             recentOperations = recentOps,
                             onDismissOperation = { opId -> scope.launch { db.operations().dismiss(opId) } },
-                            onClearOperations = { scope.launch { db.operations().clearAll() } },
+                            onClearOperations = { scope.launch { db.operations().clearAll() } },
+                            onOpenDebugTools = if (com.example.debug.DebugToolsProvider.isEnabled) ({ nav.navigate("debug_fixtures") }) else null,
                             onBack = { nav.popBackStack() },
                         )
                     }
+                }
+                if (com.example.debug.DebugToolsProvider.isEnabled) {
+                    composable("debug_fixtures") {
+                        com.example.debug.DebugToolsProvider.DebugScreen(onBack = { nav.popBackStack() })
+                    }
                 }
 
-                composable("vault") {
-                    FarErrorBoundary(
-                        faultCode = null,
-                        onRecover = { nav.popBackStack() },
-                        onBack = { nav.popBackStack() },
-                    ) {
-                        VaultScreen(
-                            activity = activity,
-                            db = db,
-                            repo = repo,
-                            glass = subGlass,
-                            onMediaRestored = {
-                                gvm.refreshAll()
-                                items.refresh()
-                            },
-                            onBack = { nav.popBackStack() },
-                        )
-                    }
-                }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
             }
 
         albumPickerTargets?.let { targetIds ->
@@ -1902,7 +1948,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                 }
                                 is FarResult.Err -> {
                                     LocalDiagnostics.recordEvent(ctx, res.error.code, "video_trim", res.error.userTitle())
-                                    toast = "Couldn't trim video (${res.error.code}). Original is untouched."
+                                    toast = "Couldn't trim video. ${res.error.userSummary()}"
                                 }
                             }
                             trimBusy = false
@@ -2025,7 +2071,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                 OperationRecord(opId, "Photo collage", "Failed", 0, uris.size, res.error.code, System.currentTimeMillis())
                                             )
                                             LocalDiagnostics.recordEvent(ctx, res.error.code, "create_collage", res.error.userTitle())
-                                            toast = "Couldn't create collage (${res.error.code})"
+                                            toast = "Couldn't create collage. ${res.error.userSummary()}"
                                         }
                                     }
                                 } finally {
@@ -2110,9 +2156,25 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         }
                     }
                 },
-                onDismiss = { quickShareTargets = null },
-            )
-        }
+                onDismiss = { quickShareTargets = null },
+            )
+        }
+
+        if (dbRecoveryPhase !is DbRecoveryPhase.Idle) {
+            DbRecoveryHostScreen(
+                phase = dbRecoveryPhase,
+                onContinueAfterRecovery = {
+                    DbRecoveryEngine.acknowledgeReport(ctx)
+                    gvm.refreshAll()
+                    items.refresh()
+                },
+                onDismissBlocked = { DbRecoveryStateBus.reset() },
+            )
+        }
+
+
+
+
     }
 }
 

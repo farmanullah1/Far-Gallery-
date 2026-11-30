@@ -62,8 +62,5 @@ object FarIcons {
     val Check: ImageVector get() = Icons.Filled.Check
     val FilterTune: ImageVector get() = Icons.Filled.Tune
 
-    val VaultLocked: ImageVector get() = Icons.Filled.Lock
-    val VaultOutlined: ImageVector get() = Icons.Outlined.Lock
     val Biometric: ImageVector get() = Icons.Filled.Fingerprint
-    val IdentityDoc: ImageVector get() = Icons.Outlined.Badge
 }

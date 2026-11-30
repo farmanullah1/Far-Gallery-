@@ -1,0 +1,21 @@
+# ART Baseline Profile for Far Gallery hot startup, 100k timeline paging, FTS4 search, and Camera/Viewer paths.
+HSPLcom/example/MainActivity;->**(**)**
+HSPLcom/example/FarApplication;->**(**)**
+HSPLcom/example/app/AppNavKt;->**(**)**
+HSPLcom/example/core/common/FarCacheManager;->**(**)**
+HSPLcom/example/core/common/FarImageSampling;->**(**)**
+HSPLcom/example/core/database/FarDatabase;->**(**)**
+HSPLcom/example/core/database/FarDatabase_Impl;->**(**)**
+HSPLcom/example/core/database/MediaAssetDao_Impl;->**(**)**
+HSPLcom/example/core/database/SelectionSessionDao_Impl;->**(**)**
+HSPLcom/example/core/database/TagDao_Impl;->**(**)**
+HSPLcom/example/core/database/OcrDao_Impl;->**(**)**
+HSPLcom/example/core/media/MediaRepository;->**(**)**
+HSPLcom/example/core/media/MediaPagingSource;->**(**)**
+HSPLcom/example/core/media/GalleryViewModel;->**(**)**
+HSPLcom/example/core/media/SelectionStore;->**(**)**
+HSPLcom/example/core/media/ChunkedMediaIterator;->**(**)**
+HSPLcom/example/core/media/MediaScanner;->**(**)**
+HSPLcom/example/feature/gallery/GalleryScreenKt;->**(**)**
+HSPLcom/example/feature/viewer/ViewerScreenKt;->**(**)**
+HSPLcom/example/CameraHostKt;->**(**)**

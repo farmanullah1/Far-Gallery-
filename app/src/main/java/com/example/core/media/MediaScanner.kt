@@ -6,8 +6,10 @@ import android.net.Uri
 import android.provider.MediaStore
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
-import com.example.core.common.farCatching
+import com.example.core.common.safeMediaStore
+import com.example.core.common.safeRoom
 import com.example.core.common.userTitle
+import com.example.core.database.AssetAvailability
 import com.example.core.database.FarDatabase
 import com.example.core.database.MediaAssetEntity
 import com.example.core.database.ScanCheckpointEntity
@@ -28,28 +30,32 @@ data class ScanSummary(
 object MediaScanner {
     const val SCOPE_MEDIA_STORE = "media_store"
 
-    suspend fun syncIncremental(ctx: Context, db: FarDatabase): FarResult<ScanSummary> = withContext(Dispatchers.IO) {
-        farCatching {
-            val resolver = ctx.contentResolver
-            val base = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+    suspend fun syncIncremental(
+        ctx: Context,
+        db: FarDatabase,
+        dataSource: MediaDataSource = ContentResolverMediaDataSource(ctx.contentResolver) {
+            MediaStore.getVersion(ctx).hashCode().toLong()
+        },
+        chunkSize: Int = ChunkedMediaIterator.DEFAULT_CHUNK_SIZE,
+    ): FarResult<ScanSummary> = withContext(Dispatchers.IO) {
+        safeMediaStore(timeoutMs = 30_000L) {
             val now = System.currentTimeMillis()
             val dao = db.mediaAssets()
             val farIds = dao.allIdsWithCapturedByFar().toHashSet()
-            val chunkSize = 1000
+            val safeChunk = chunkSize.coerceIn(ChunkedMediaIterator.MIN_CHUNK_SIZE, ChunkedMediaIterator.MAX_CHUNK_SIZE)
+            val versionHash = dataSource.mediaStoreVersion()
             var offset = 0
             var totalSynced = 0
             var maxId = 0L
 
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val batch = queryMediaStore(
-                    resolver = resolver,
-                    base = base,
+                val batch = dataSource.query(
                     filter = MediaFilter(),
                     sort = SortKey.Taken,
-                    desc = true,
+                    descending = true,
                     offset = offset,
-                    limit = chunkSize,
+                    limit = safeChunk,
                 )
                 if (batch.isEmpty()) break
                 val entities = batch.map { r ->
@@ -69,16 +75,25 @@ object MediaScanner {
                         dateTakenMs = r.takenMs,
                         dateModifiedSec = r.takenMs / 1000L,
                         lastSeenAt = now,
+                        availability = AssetAvailability.PRESENT,
                     )
                 }
                 dao.upsertAll(entities)
                 totalSynced += entities.size
-                if (batch.size < chunkSize) break
+                db.scanCheckpoints().upsert(
+                    ScanCheckpointEntity(
+                        scope = SCOPE_MEDIA_STORE,
+                        lastSyncedAt = now,
+                        lastGeneration = versionHash,
+                        lastMediaId = maxId,
+                        scannedCount = totalSynced,
+                    )
+                )
+                if (batch.size < safeChunk) break
                 offset += batch.size
             }
 
             val pruned = dao.deleteNotSeenSince(now)
-            val versionHash = runCatching { MediaStore.getVersion(ctx).hashCode().toLong() }.getOrDefault(0L)
             db.scanCheckpoints().upsert(
                 ScanCheckpointEntity(
                     scope = SCOPE_MEDIA_STORE,
@@ -90,14 +105,18 @@ object MediaScanner {
             )
             ScanSummary(syncedCount = totalSynced, prunedCount = pruned)
         }.also { res ->
-            if (res is FarResult.Err) {
-                LocalDiagnostics.recordEvent(ctx, res.error.code, "media_scanner", res.error.userTitle())
+            when (res) {
+                is FarResult.Ok -> LocalDiagnostics.recordBreadcrumb(ctx, "scanner", "sync_incremental")
+                is FarResult.Err -> {
+                    LocalDiagnostics.recordEvent(ctx, res.error.code, "media_scanner", res.error.userTitle())
+                    LocalDiagnostics.recordBreadcrumb(ctx, "scanner", "sync_incremental", res.error.code)
+                }
             }
         }
     }
 
-    suspend fun markCapturedByFar(ctx: Context, db: FarDatabase, uri: Uri) = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun markCapturedByFar(ctx: Context, db: FarDatabase, uri: Uri): FarResult<Unit> = withContext(Dispatchers.IO) {
+        safeRoom {
             val id = ContentUris.parseId(uri)
             val existing = db.mediaAssets().get(id)
             if (existing != null) {
@@ -117,9 +136,14 @@ object MediaScanner {
                             dateTakenMs = System.currentTimeMillis(),
                             dateModifiedSec = System.currentTimeMillis() / 1000L,
                             lastSeenAt = System.currentTimeMillis(),
+                            availability = AssetAvailability.PRESENT,
                         )
                     )
                 )
+            }
+        }.also { res ->
+            if (res is FarResult.Err) {
+                LocalDiagnostics.recordBreadcrumb(ctx, "scanner", "mark_captured_by_far", res.error.code)
             }
         }
     }

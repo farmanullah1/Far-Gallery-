@@ -9,22 +9,22 @@ Main pack: `FAR_GALLERY_ULTIMATE_MASTER_PROMPT_PACK_V3.md` (P00–P60).
 ## Phase 0 — Truth & foundation
 | Prompt | Status | Commit | Notes | Open issues |
 |---|---|---|---|---|
-| P00 | DONE | _TBD_ | Repo audit; 3 context files created; startup/skeleton alignment pass completed this session (no edits needed); diagnostics export prefix repaired after a regression; baseline build (assembleDebug) and test (test) passed. | Update commit once related work is committed. |
-| P01 | PENDING | — | Architecture / migration / implementation proposal already written in `P01_ARCHITECTURE_MIGRATION_IMPLEMENTATION_PROPOSAL.md`. This is an approval gate: no code/build changes until it is approved or changed by name. | Waiting for owner approval of P01. |
-| P02 | PENDING | — | Build reproducibility and dependency stabilisation. | Depends on P01. |
-| P03 | PENDING | — | Reliability foundation and unified error model. | Depends on P02. |
-| P04 | PENDING | — | Database recovery, migrations and metadata preservation. | Depends on P03. |
+| P00 | DONE | _TBD_ | Repo audit + Phase 0 cleanup completed; repaired `MediaStoreReadWrapper`, `IncomingMediaResolver`, `SharedInboxTest`, and consolidated duplicate navigation contract tests. | Update commit once committed. |
+| P01 | DONE | _TBD_ | Full 12-deliverable blueprint written in `docs/ARCHITECTURE_PROPOSAL.md` alongside `P01_ARCHITECTURE_MIGRATION_IMPLEMENTATION_PROPOSAL.md`; approved by owner (`Proceed`). Vault UI decommissioned (`P37 = OFF`). | — |
+| P02 | DONE | _TBD_ | Reproducible `verifyNoInternetPermission` Gradle check (configuration-cache clean), `scripts/{build_debug,test_all,lint}.sh`, `README_DEV.md`, `docs/LICENSES.md`, and ProGuard rules verified via `:app:verifyNoInternetPermission`, `:app:assembleDebug`, `:app:compileReleaseKotlin`, and all 13 test suites. | Release R8 `isMinifyEnabled` remains `false` until upload keystore/R8 release verification runs. |
+| P03 | DONE | _TBD_ | Added `FarError.Conflict`, `RecoveryAction`/`isRetryable`, fixed `TimeoutCancellationException` in `farCatching`, added `SafeCalls.kt` (8 domain wrappers + `batch()` isolation), 200-breadcrumb logger + `CrashLoopTracker`, debug `StrictMode`/`LeakCanary` 2.14, hid raw error codes on `ErrorCard` + toasts, added `InlineErrorText` + `ErrorKindShowcase`, and hardened `MediaRepository`/`MediaScanner`/`OcrIndexer`/`BatchMediaOps`/`SettingsStore`/`VideoPositionStore`. | Verified via `:app:verifyNoInternetPermission`, `:app:compileReleaseKotlin`, `compile_applet`, and all 13 test suites; device/emulator screenshots & Android Lint remain unexecuted here. |
+| P04 | DONE | _TBD_ | Non-destructive DB recovery (`DbRecoveryEngine`, `DbSnapshotManager`, `DbRecoveryScreen`), schema v4 (`MIGRATION_3_4`, `ALL_MIGRATIONS`, `MediaAssetEntity.availability`, `RecoveringOpenHelperFactory` with `onCorruption` + pre-open header/downgrade guards), versioned JSON `MetadataBackup` v2 (fallback key relink, orphan `MISSING` preservation), and `SettingsScreen` report/export entrypoints verified via `compileReleaseKotlin`, `verifyNoInternetPermission`, and all 13 unit/Robolectric test suites. | Live device/emulator screenshots & `lint_applet` unexecuted in container (Robolectric UI test verified summary/details card). |
 | P05 | PENDING | — | Large-library test fixtures and performance guardrails. | Depends on P03/P04. |
 
 ## Phase 1 — Data & operations
 | Prompt | Status | Commit | Notes | Open issues |
 |---|---|---|---|---|
 | P06 | PENDING | — | Canonical asset identity and Room data model. | |
-| P07 | PENDING | — | | |
-| P08 | PENDING | — | | |
-| P09 | PENDING | — | | |
-| P10 | PENDING | — | | |
-| P60 | PENDING | — | | |
+| P07 | PENDING | — | Incremental media scanner and folder indexing controls. | |
+| P08 | PENDING | — | Background indexing, OCR scheduling and Activity integration. | |
+| P09 | PARTIAL | _TBD_ | Defect #4 fixed & hardened (`IncomingMediaResolver.canRead`, single-open `inspect`, zero-byte rejection, `sanitizeDisplayName`, sanitized toast in `AppNav`). | Remaining P09 items: 500-URI intent stress test & `IntentResults` permission edge-case tests. |
+| P10 | PENDING | — | Atomic file operations and operation journal. | |
+| P60 | PENDING | — | Media format support & decode honesty. | |
 
 ## Phase 2 — Design & shell
 | Prompt | Status | Commit | Notes | Open issues |

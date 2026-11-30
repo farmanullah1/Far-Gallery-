@@ -85,6 +85,12 @@ ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+android {
+  sourceSets {
+    getByName("debug").assets.directories.add("$projectDir/schemas")
+  }
+}
+
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
@@ -137,5 +143,36 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
+  debugImplementation(libs.leakcanary.android)
   "ksp"(libs.androidx.room.compiler)
+}
+
+tasks.register("verifyNoInternetPermission") {
+  group = "verification"
+  description = "Fails the build if any merged AndroidManifest declares INTERNET, ACCESS_NETWORK_STATE, or unstripped DataTransport telemetry components."
+  dependsOn("processDebugManifest")
+  val mergedManifestDir = layout.buildDirectory.dir("intermediates/merged_manifests")
+  inputs.dir(mergedManifestDir)
+  doLast {
+    val manifestDir = mergedManifestDir.get().asFile
+    val manifests = manifestDir.walkTopDown().filter { it.isFile && it.name == "AndroidManifest.xml" }.toList()
+    if (manifests.isEmpty()) {
+      throw GradleException("No merged manifests found under ${manifestDir.absolutePath}")
+    }
+    val forbidden = listOf(
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "TransportBackendDiscovery",
+      "JobInfoSchedulerService",
+      "AlarmManagerSchedulerBroadcastReceiver",
+    )
+    for (manifest in manifests) {
+      val xml = manifest.readText()
+      for (token in forbidden) {
+        if (token in xml) {
+          throw GradleException("Strict-offline violation: found '$token' in ${manifest.absolutePath}")
+        }
+      }
+    }
+  }
 }

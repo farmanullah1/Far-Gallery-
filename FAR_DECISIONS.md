@@ -19,13 +19,13 @@ This file is the record of owner decisions and approvals. The agent does not inv
 - Build only App Lock and Hidden albums unless this file says `approved: Vault`.
 - Nothing else in the pack depends on the Vault.
 
-Status: **vault = OFF by default** (no `approved: Vault` present yet).
+Status: **vault = OFF confirmed** (owner instructed: keep Vault off and remove Vault UI; App Lock and Hidden folders retained).
 
 ### Look
 - UI should resemble Apple Photos / Google Photos; Camera should resemble the iPhone Camera; Files should resemble Apple Files + Ubuntu Files (Nautilus).
 - This is a style interpretation with original assets, never copied artwork, names or fonts.
 
-Status: **style direction noted; no final asset decision recorded yet**.
+Status: **staged asset plan approved** (Phase 0–1 retains existing `Space Grotesk` + `Plus Jakarta Sans` + `JetBrains Mono` + Material Icons; Phase 2 `P11`/`P12` aligns to bundled `Inter` OFL + unified `FarIcons`).
 
 ### Formats
 - Android + iPhone media formats are supported as far as the device can decode.
@@ -35,13 +35,14 @@ Status: **accepted as a product rule; no format-list approval needed yet**.
 
 ## Approvals
 
-### Already applied in this repo (record once confirmed by owner)
-- `_pending_: diagnostics export prefix made deterministic and then repaired to `far_diagnostics_` after a regression; project `test` passed this session` — low-risk project hygiene change made this session.
-- `_pending_: P00 context files created (FAR_RULES.md, FAR_PROGRESS.md, FAR_DECISIONS.md)` — P00 startup step completed from the master pack.
-- `_pending_: Startup/skeleton alignment pass completed this session; no edits required against the existing production skeleton` — completed this session.
+### Approved by Owner
+- `approved: P01` — P01 Architecture Proposal (`docs/ARCHITECTURE_PROPOSAL.md` + `P01_ARCHITECTURE_MIGRATION_IMPLEMENTATION_PROPOSAL.md`) approved via Plan Approval (`Proceed`).
+- `confirmed: Vault = OFF` — P37 remains disabled; `VaultScreen`, `"vault"` route, `SystemCollection.Vault`, and Settings Vault triggers removed while retaining App Lock and Hidden folders.
+- `approved: Phase 0 workspace fixes + P02 + Defect #4 sequence` — repair `MediaStoreReadWrapper`, `IncomingMediaResolver`, `SharedInboxTest`, consolidate duplicate navigation tests, stabilize reproducible build (`P02`), and harden incoming URI resolution (`Defect #4`).
 
-### Waiting for owner approval
-- None recorded yet beyond the defaults above.
+### Already applied in this repo (recorded)
+- `P00 context files created (FAR_RULES.md, FAR_PROGRESS.md, FAR_DECISIONS.md)`
+- `diagnostics export prefix made deterministic (far_diagnostics_)`
 
 ## Decision rules
 - Do not rename the app, package or applicationId.

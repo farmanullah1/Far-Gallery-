@@ -20,6 +20,7 @@ import com.example.core.common.farCatching
 import com.example.core.common.resolveSummary
 import com.example.core.common.resolveTitle
 import com.example.core.common.safeParseMediaUri
+import com.example.core.common.userSummary
 import com.example.core.common.userTitle
 import com.example.core.database.FarDatabase
 import com.example.core.database.FileFavorite
@@ -701,7 +702,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                         is FarResult.Ok -> _events.tryEmit(FilesEvent.Message("Extracted ${res.value} file(s)"))
                         is FarResult.Err -> {
                             LocalDiagnostics.recordEvent(ctx, res.error.code, "files_unzip", res.error.userTitle())
-                            _events.tryEmit(FilesEvent.Message("ZIP extraction stopped (${res.error.code}). Original archive is intact."))
+                            _events.tryEmit(FilesEvent.Message("ZIP extraction stopped. ${res.error.userSummary()}"))
                         }
                     }
                 }

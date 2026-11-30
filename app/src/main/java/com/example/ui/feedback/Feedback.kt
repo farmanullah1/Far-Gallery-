@@ -1,21 +1,23 @@
 package com.example.ui.feedback
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +55,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.common.FarError
 import com.example.core.common.LocalDiagnostics
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.IntOffset
+import com.example.core.common.RecoveryAction
+import com.example.core.common.resolveRecoveryAction
 import com.example.core.common.resolveSummary
 import com.example.core.common.resolveTitle
 import com.example.ui.glass.FarGlassState
@@ -60,6 +66,7 @@ import com.example.ui.glass.GlassKind
 import com.example.ui.glass.glass
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.LocalSemanticColors
+import kotlin.math.roundToInt
 
 /** Every screen exposes one of these. Errors are NEVER rendered as an empty state. */
 sealed interface UiState<out T> {
@@ -95,6 +102,21 @@ fun FarError.toErrorInfo(
     code = code,
     actions = actions,
 )
+
+fun FarError.toRecoverableErrorInfo(
+    ctx: android.content.Context,
+    originalsSafe: Boolean = true,
+    onAction: (RecoveryAction) -> Unit,
+): ErrorInfo {
+    val action = resolveRecoveryAction(ctx)
+    return ErrorInfo(
+        title = resolveTitle(ctx),
+        whatHappened = resolveSummary(ctx),
+        originalsSafe = originalsSafe,
+        code = code,
+        actions = listOf(ErrorAction(action.label, primary = true) { onAction(action) }),
+    )
+}
 
 /**
  * Defensive screen boundary for route state/fallback handling.
@@ -180,9 +202,6 @@ fun ErrorCard(error: ErrorInfo, modifier: Modifier = Modifier) {
                     textAlign = TextAlign.Center,
                 )
             }
-            error.code?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             if (error.actions.isNotEmpty()) {
                 Row(
                     Modifier.padding(top = 4.dp),
@@ -198,6 +217,74 @@ fun ErrorCard(error: ErrorInfo, modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Inline field error caption with subtle horizontal shake (skipped when Reduce Motion is enabled). */
+@Composable
+fun InlineErrorText(
+    message: String?,
+    shakeKey: Any? = message,
+    modifier: Modifier = Modifier,
+) {
+    if (message.isNullOrBlank()) return
+    val reduced = LocalReducedMotion.current
+    val offsetX = remember { Animatable(0f) }
+    LaunchedEffect(shakeKey, reduced) {
+        if (!reduced) {
+            for (target in listOf(-10f, 10f, -6f, 6f, 0f)) {
+                offsetX.animateTo(target, tween(42))
+            }
+        } else {
+            offsetX.snapTo(0f)
+        }
+    }
+    Text(
+        text = message,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.error,
+        modifier = modifier
+            .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/** Canonical showcase of every FarError kind for component gallery verification (P03 / P12 reuse). */
+fun allSampleFarErrors(): List<FarError> = listOf(
+    FarError.PermissionRevoked("media"),
+    FarError.StorageFull(100_000_000L, 12_000_000L),
+    FarError.VolumeRemoved("SD Card"),
+    FarError.ProviderUnavailable(),
+    FarError.Missing(),
+    FarError.Unsupported("RAW DNG"),
+    FarError.Corrupt(),
+    FarError.Conflict("IMG_0421.jpg"),
+    FarError.OutOfMemory(),
+    FarError.Io(),
+    FarError.InvalidInput("empty name"),
+    FarError.Hardware("camera busy"),
+    FarError.Model("OCR engine"),
+    FarError.Timeout(),
+    FarError.Cancelled(),
+    FarError.Unknown(),
+)
+
+@Composable
+fun ErrorKindShowcase(
+    onTriggerAction: (FarError, RecoveryAction) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    val ctx = LocalContext.current
+    Column(
+        modifier = modifier.fillMaxWidth().testTag("error_kind_showcase"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        allSampleFarErrors().forEach { err ->
+            ErrorCard(
+                error = err.toRecoverableErrorInfo(ctx) { action -> onTriggerAction(err, action) },
+                modifier = Modifier.testTag("error_showcase_${err.code}"),
+            )
         }
     }
 }

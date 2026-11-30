@@ -11,8 +11,11 @@ import androidx.core.content.FileProvider
 import com.example.core.common.FarError
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
+import com.example.core.common.batch
 import com.example.core.common.farCatching
+import com.example.core.common.safeDecode
 import com.example.core.common.userTitle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -63,11 +66,12 @@ object BatchMediaOps {
         val authority = "${ctx.packageName}.fileprovider"
         val resolver = ctx.contentResolver
         uris.mapIndexed { idx, uri ->
+            currentCoroutineContext().ensureActive()
             val mime = resolver.getType(uri).orEmpty()
             if (!mime.startsWith("image/")) {
                 uri
             } else {
-                runCatching {
+                try {
                     val maxEdge = preset.maxLongEdge ?: 4096
                     val src = ImageDecoder.createSource(resolver, uri)
                     val bmp = ImageDecoder.decodeBitmap(src) { d, info, _ ->
@@ -93,7 +97,15 @@ object BatchMediaOps {
                         bmp.recycle()
                     }
                     FileProvider.getUriForFile(ctx, authority, outFile)
-                }.getOrElse { uri }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: OutOfMemoryError) {
+                    LocalDiagnostics.recordBreadcrumb(ctx, "share", "prepare_strip", "FG-OOM")
+                    uri
+                } catch (e: Exception) {
+                    LocalDiagnostics.recordBreadcrumb(ctx, "share", "prepare_strip", e.javaClass.simpleName)
+                    uri
+                }
             }
         }
     }
@@ -219,32 +231,26 @@ object BatchMediaOps {
         onProgress: (done: Int, total: Int, currentName: String) -> Unit,
     ): BatchOpSummary = withContext(Dispatchers.IO) {
         val resolver = ctx.contentResolver
-        var succeeded = 0
-        var failed = 0
-        var firstErr: FarError? = null
-
-        rows.forEachIndexed { idx, row ->
-            currentCoroutineContext().ensureActive()
-            onProgress(idx, rows.size, row.name)
+        var progress = 0
+        val batchRes = batch(rows.withIndex().toList(), idSelector = { it.value.id }) { (idx, row) ->
+            onProgress(progress++, rows.size, row.name)
             val targetName = buildRenamedName(row.name, prefix, startNumber + idx)
-            val r = farCatching {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
-                }
-                val updated = resolver.update(row.uri, values, null, null)
-                if (updated <= 0) throw java.io.IOException("rename updated 0 rows")
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, targetName)
             }
-            when (r) {
-                is FarResult.Ok -> succeeded++
-                is FarResult.Err -> {
-                    failed++
-                    if (firstErr == null) firstErr = r.error
-                    LocalDiagnostics.recordEvent(ctx, r.error.code, "batch_rename", r.error.userTitle())
-                }
-            }
+            val updated = resolver.update(row.uri, values, null, null)
+            if (updated <= 0) throw java.io.IOException("rename updated 0 rows")
+        }
+        batchRes.failures.forEach { (_, err) ->
+            LocalDiagnostics.recordEvent(ctx, err.code, "batch_rename", err.userTitle())
         }
         onProgress(rows.size, rows.size, "")
-        BatchOpSummary(succeeded = succeeded, skipped = 0, failed = failed, firstError = firstErr)
+        BatchOpSummary(
+            succeeded = batchRes.successes.size,
+            skipped = 0,
+            failed = batchRes.failures.size,
+            firstError = batchRes.failures.firstOrNull()?.second,
+        )
     }
 
     private fun copySafeExifTags(resolver: android.content.ContentResolver, outUri: Uri, src: ExifInterface) {

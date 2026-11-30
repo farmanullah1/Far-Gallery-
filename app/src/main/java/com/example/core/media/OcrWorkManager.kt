@@ -43,7 +43,7 @@ class OcrIndexWorker(
         if (isThermallyThrottled(ctx)) return@withContext Result.retry()
 
         val db = FarDatabase.get(ctx)
-        val repo = MediaRepository(ctx.contentResolver)
+        val dataSource: MediaDataSource = ContentResolverMediaDataSource(ctx.contentResolver)
         val excludedPaths = runCatching {
             val ex = db.folders().excludedSnapshot().map { it.relativePath }
             val rules = db.folderRules().allSnapshot()
@@ -52,35 +52,58 @@ class OcrIndexWorker(
             (ex + rules).distinct()
         }.getOrDefault(emptyList())
 
-        val rowsRes = repo.queryAll(
+        val iterator = ChunkedMediaIterator(
+            dataSource = dataSource,
+            checkpointDao = db.scanCheckpoints(),
+            scope = SCOPE_OCR_CURSOR,
             filter = MediaFilter(kind = MediaKind.Photos, excludedPaths = excludedPaths),
             sort = SortKey.Taken,
             descending = true,
+            rawChunkSize = ChunkedMediaIterator.MIN_CHUNK_SIZE,
         )
-        val allPhotos = (rowsRes as? FarResult.Ok)?.value ?: return@withContext Result.retry()
+
+        val ocr = OcrIndexer(ctx)
+        val stepLimit = 500
+        var totalScanned = iterator.currentOffset()
         val unindexed = ArrayList<MediaRow>()
-        for (row in allPhotos) {
+        var hitEnd = false
+
+        while (unindexed.size < stepLimit) {
             currentCoroutineContext().ensureActive()
-            if (db.ocr().get(row.id) == null) {
-                unindexed += row
+            val chunk = iterator.nextChunk()
+            if (chunk.isEmpty()) {
+                hitEnd = true
+                break
+            }
+            totalScanned += chunk.size
+            val existingIds = db.ocr().existingIdsChunked(chunk.map { it.id })
+            for (row in chunk) {
+                if (row.id !in existingIds) {
+                    unindexed += row
+                }
+            }
+            if (chunk.size < iterator.chunkSize) {
+                hitEnd = true
+                break
             }
         }
+
         if (unindexed.isEmpty()) {
+            if (hitEnd) {
+                iterator.resetCheckpoint()
+            }
             db.scanCheckpoints().upsert(
                 ScanCheckpointEntity(
                     scope = SCOPE_OCR,
                     lastSyncedAt = System.currentTimeMillis(),
-                    scannedCount = allPhotos.size,
+                    scannedCount = totalScanned,
                 )
             )
-            return@withContext Result.success(workDataOf("done" to allPhotos.size, "total" to allPhotos.size))
+            return@withContext Result.success(workDataOf("done" to totalScanned, "total" to totalScanned))
         }
 
-        val ocr = OcrIndexer(ctx)
-        val batchSize = 25
-        val slice = unindexed.take(batchSize)
         var done = 0
-        for (row in slice) {
+        for (row in unindexed) {
             currentCoroutineContext().ensureActive()
             if (isStopped || isThermallyThrottled(ctx)) break
             val res = ocr.extractAndIndex(row.id, row.uri)
@@ -99,22 +122,23 @@ class OcrIndexWorker(
                 db.ocr().upsert(OcrIndexEntity(row.id, row.uri.toString(), "", System.currentTimeMillis()))
             }
             done++
-            setProgressAsync(workDataOf("done" to done, "total" to slice.size))
+            setProgressAsync(workDataOf("done" to done, "total" to unindexed.size))
         }
         db.scanCheckpoints().upsert(
             ScanCheckpointEntity(
                 scope = SCOPE_OCR,
                 lastSyncedAt = System.currentTimeMillis(),
-                lastMediaId = slice.lastOrNull()?.id ?: 0L,
-                scannedCount = allPhotos.size - (unindexed.size - done).coerceAtLeast(0),
+                lastMediaId = unindexed.lastOrNull()?.id ?: 0L,
+                scannedCount = totalScanned,
             )
         )
-        return@withContext if (unindexed.size > slice.size && !isStopped) {
-            // Schedule continuation if more photos remain
+        return@withContext if (!hitEnd && !isStopped) {
+            // Schedule continuation if more chunks remain
             OcrScheduler.enqueue(ctx, immediate = false)
-            Result.success(workDataOf("done" to done, "remaining" to (unindexed.size - slice.size)))
+            Result.success(workDataOf("done" to done, "scanned" to totalScanned))
         } else {
-            Result.success(workDataOf("done" to done, "total" to slice.size))
+            if (hitEnd) iterator.resetCheckpoint()
+            Result.success(workDataOf("done" to done, "total" to unindexed.size))
         }
     }
 
@@ -130,6 +154,7 @@ class OcrIndexWorker(
     companion object {
         const val WORK_NAME = "far_ocr_index"
         const val SCOPE_OCR = "ocr"
+        const val SCOPE_OCR_CURSOR = "ocr_cursor"
     }
 }
 

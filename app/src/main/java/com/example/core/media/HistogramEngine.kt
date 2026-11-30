@@ -71,6 +71,12 @@ object HistogramEngine {
     private const val BINS = 64
     private val cache = android.util.LruCache<String, HistogramData>(32)
 
+    fun clearCache() {
+        synchronized(cache) { cache.evictAll() }
+    }
+
+    fun cacheSize(): Int = synchronized(cache) { cache.size() }
+
     suspend fun fromUri(ctx: Context, uri: Uri): HistogramData? = withContext(Dispatchers.Default) {
         val key = uri.toString()
         synchronized(cache) { cache.get(key) }?.let { return@withContext it }

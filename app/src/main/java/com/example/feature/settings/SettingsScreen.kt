@@ -71,6 +71,10 @@ import com.example.app.DefaultStatus
 import com.example.app.copyPlainTextToClipboard
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
+import com.example.core.common.userTitle
+import com.example.core.database.DbRecoveryEngine
+import com.example.core.database.DbRecoveryPhase
+import com.example.core.database.DbRecoveryStateBus
 import com.example.core.database.OperationRecord
 import com.example.core.database.QuarantineItemEntity
 import kotlinx.coroutines.Dispatchers
@@ -107,15 +111,18 @@ private val Context.videoPosStore by preferencesDataStore(
 class VideoPositionStore(private val ctx: Context) {
     private val key = stringPreferencesKey("positions_json")
 
-    suspend fun get(uri: String): Long? = runCatching {
-        val raw = ctx.videoPosStore.data.catch { emit(emptyPreferences()) }.first()[key] ?: return null
-        val obj = org.json.JSONObject(raw)
-        if (obj.has(uri)) obj.optLong(uri).takeIf { it > 1000L } else null
-    }.getOrNull()
+    suspend fun get(uri: String): Long? {
+        val res = com.example.core.common.farCatching {
+            val raw = ctx.videoPosStore.data.catch { emit(emptyPreferences()) }.first()[key] ?: return null
+            val obj = org.json.JSONObject(raw)
+            if (obj.has(uri)) obj.optLong(uri).takeIf { it > 1000L } else null
+        }
+        return (res as? FarResult.Ok)?.value
+    }
 
     suspend fun save(uri: String, positionMs: Long) {
         if (positionMs < 1000L) return
-        runCatching {
+        com.example.core.common.farCatching {
             ctx.videoPosStore.edit { p ->
                 val obj = p[key]?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: org.json.JSONObject()
                 obj.put(uri, positionMs)
@@ -129,7 +136,7 @@ class VideoPositionStore(private val ctx: Context) {
     }
 
     suspend fun clear() {
-        runCatching { ctx.videoPosStore.edit { it.clear() } }
+        com.example.core.common.farCatching { ctx.videoPosStore.edit { it.clear() } }
     }
 }
 
@@ -167,6 +174,7 @@ data class FarSettings(
     val languageTag: String = "",
     val albumSort: AlbumSort = AlbumSort.Pinned,
     val pinnedFolders: List<PinnedFolderShortcut> = emptyList(),
+    val diskCacheMb: Int = com.example.core.common.FarCacheManager.DEFAULT_DISK_CACHE_MB,
 )
 
 class SettingsStore(private val ctx: Context) {
@@ -190,6 +198,7 @@ class SettingsStore(private val ctx: Context) {
         val lang = stringPreferencesKey("lang")
         val albumSort = stringPreferencesKey("albumSort")
         val pinnedFolders = stringPreferencesKey("pinnedFolders")
+        val diskCacheMb = intPreferencesKey("diskCacheMb")
     }
 
     val flow: Flow<FarSettings> = ctx.store.data
@@ -200,31 +209,35 @@ class SettingsStore(private val ctx: Context) {
         .map { p -> runCatching { read(p) }.getOrDefault(FarSettings()) }
 
     suspend fun update(t: (FarSettings) -> FarSettings) {
-        runCatching {
-            ctx.store.edit { p: MutablePreferences ->
-                val s = t(read(p))
-                p[K.theme] = s.theme.name
-                p[K.accent] = s.accentIndex
-                p[K.dyn] = s.dynamicColor
-                p[K.rm] = s.reduceMotion
-                p[K.rt] = s.reduceTransparency
-                p[K.hap] = s.haptics
-                p[K.cols] = s.gridColumns
-                p[K.onb] = s.onboardingDone
-                p[K.trash] = s.trashDays
-                p[K.resume] = s.resumeVideo
-                p[K.strip] = s.stripLocationOnShare
-                p[K.vol] = s.volumeKeyShutter
-                p[K.mirror] = s.mirrorSelfie
-                p[K.grid] = s.cameraGrid
-                p[K.ocr] = s.ocrEnabled
-                p[K.mem] = s.memoriesEnabled
-                p[K.lang] = s.languageTag
-                p[K.albumSort] = s.albumSort.name
-                p[K.pinnedFolders] = encodePinned(s.pinnedFolders)
+        when (
+            val res = com.example.core.common.farCatching {
+                ctx.store.edit { p: MutablePreferences ->
+                    val s = t(read(p))
+                    p[K.theme] = s.theme.name
+                    p[K.accent] = s.accentIndex
+                    p[K.dyn] = s.dynamicColor
+                    p[K.rm] = s.reduceMotion
+                    p[K.rt] = s.reduceTransparency
+                    p[K.hap] = s.haptics
+                    p[K.cols] = s.gridColumns
+                    p[K.onb] = s.onboardingDone
+                    p[K.trash] = s.trashDays
+                    p[K.resume] = s.resumeVideo
+                    p[K.strip] = s.stripLocationOnShare
+                    p[K.vol] = s.volumeKeyShutter
+                    p[K.mirror] = s.mirrorSelfie
+                    p[K.grid] = s.cameraGrid
+                    p[K.ocr] = s.ocrEnabled
+                    p[K.mem] = s.memoriesEnabled
+                    p[K.lang] = s.languageTag
+                    p[K.albumSort] = s.albumSort.name
+                    p[K.pinnedFolders] = encodePinned(s.pinnedFolders)
+                    p[K.diskCacheMb] = com.example.core.common.FarCacheManager.sanitizeDiskCacheMb(s.diskCacheMb)
+                }
             }
-        }.onFailure { err ->
-            LocalDiagnostics.recordEvent(ctx, "FG-PREFS", "settings_save", err.javaClass.simpleName)
+        ) {
+            is FarResult.Ok -> Unit
+            is FarResult.Err -> LocalDiagnostics.recordEvent(ctx, res.error.code, "settings_save", res.error.userTitle())
         }
     }
 
@@ -248,6 +261,9 @@ class SettingsStore(private val ctx: Context) {
         languageTag = p[K.lang] ?: "",
         albumSort = p[K.albumSort]?.let { runCatching { AlbumSort.valueOf(it) }.getOrNull() } ?: AlbumSort.Pinned,
         pinnedFolders = decodePinned(p[K.pinnedFolders]),
+        diskCacheMb = com.example.core.common.FarCacheManager.sanitizeDiskCacheMb(
+            p[K.diskCacheMb] ?: com.example.core.common.FarCacheManager.DEFAULT_DISK_CACHE_MB
+        ),
     )
 
     private fun encodePinned(list: List<PinnedFolderShortcut>): String {
@@ -299,7 +315,6 @@ fun SettingsScreen(
     onDeleteOcrIndex: () -> Unit,
     onManageAccess: () -> Unit,
     onOpenStorage: () -> Unit = {},
-    onOpenVault: () -> Unit = {},
     onExportMetadataBackup: () -> Unit = {},
     onImportMetadataBackup: () -> Unit = {},
     quarantineItems: List<QuarantineItemEntity> = emptyList(),
@@ -308,6 +323,7 @@ fun SettingsScreen(
     recentOperations: List<OperationRecord> = emptyList(),
     onDismissOperation: (String) -> Unit = {},
     onClearOperations: () -> Unit = {},
+    onOpenDebugTools: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -319,6 +335,7 @@ fun SettingsScreen(
     var diagPreviewText by remember { mutableStateOf<String?>(null) }
     var settingsQuery by remember { mutableStateOf("") }
     val lastCrash = remember(diagRefresh) { LocalDiagnostics.readLastCrash(ctx) }
+    val lastDbRecovery = remember(diagRefresh) { DbRecoveryEngine.loadLastReport(ctx) }
     val diagEvents = remember(diagRefresh) { LocalDiagnostics.readEvents(ctx) }
     BackHandler(onBack = onBack)
 
@@ -334,11 +351,11 @@ fun SettingsScreen(
     val showLanguage = matchesSetting("language", "english", "urdu", "rtl", "locale")
     val showPhotos = matchesSetting("photos", "memories", "resume", "video", "exif", "gps", "strip", "access")
     val showCamera = matchesSetting("camera", "grid", "level", "mirror", "selfie", "volume", "shutter")
-    val showPrivacy = matchesSetting("privacy", "data", "ocr", "text", "vault", "biometric", "pin", "identity", "id", "storage", "backup", "export", "import", "cache")
+    val showPrivacy = matchesSetting("privacy", "data", "ocr", "text", "biometric", "pin", "storage", "backup", "export", "import", "cache", "export library data")
     val showActivity = matchesSetting("activity", "history", "operations", "batch", "resize", "rename", "collage", "pdf", "transfer")
-    val showDiagnostics = matchesSetting("diagnostics", "recovery", "logs", "crash", "report")
+    val showDiagnostics = matchesSetting("diagnostics", "recovery", "logs", "crash", "report", "database")
     val showQuarantine = quarantineItems.isNotEmpty() && matchesSetting("quarantine", "unreadable", "corrupt", "skip")
-    val showAbout = matchesSetting("about", "offline", "vault", "keystore", "internet", "version")
+    val showAbout = matchesSetting("about", "offline", "keystore", "internet", "version")
     val anyVisible = showRecovery || showDefaults || showAppearance || showLanguage || showPhotos ||
         showCamera || showPrivacy || showActivity || showDiagnostics || showQuarantine || showAbout
 
@@ -579,15 +596,6 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(
-                    onClick = onOpenVault,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_open_vault"),
-                ) { Text(stringResource(R.string.vault_settings_button)) }
-                Text(
-                    stringResource(R.string.vault_settings_subtitle),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 TextButton(onOpenStorage, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Storage breakdown & large files") }
                 TextButton(
                     onClick = onExportMetadataBackup,
@@ -598,6 +606,21 @@ fun SettingsScreen(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_import_backup"),
                 ) { Text(stringResource(R.string.settings_backup_import)) }
                 TextButton(onDeleteOcrIndex, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Delete text index") }
+                Text(
+                    stringResource(R.string.settings_disk_cache_limit),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(com.example.core.common.FarCacheManager.DISK_CACHE_OPTIONS_MB) { _, sizeMb ->
+                        FarFilterPill(
+                            label = stringResource(R.string.settings_disk_cache_value, sizeMb),
+                            selected = s.diskCacheMb == sizeMb,
+                            onClick = { onChange { it.copy(diskCacheMb = sizeMb) } },
+                            modifier = Modifier.testTag("settings_disk_cache_$sizeMb"),
+                        )
+                    }
+                }
                 TextButton(onClearCache, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Clear thumbnail cache (your photos are not deleted)") }
             }
         }
@@ -701,6 +724,18 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_clear_diagnostics"),
                     ) { Text(stringResource(R.string.diagnostics_clear_logs)) }
+                }
+                if (lastDbRecovery != null) {
+                    TextButton(
+                        onClick = { DbRecoveryStateBus.publish(DbRecoveryPhase.Completed(lastDbRecovery)) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_view_db_recovery_report"),
+                    ) { Text(stringResource(R.string.settings_recovery_report_button)) }
+                }
+                if (onOpenDebugTools != null) {
+                    TextButton(
+                        onClick = onOpenDebugTools,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_open_debug_fixtures"),
+                    ) { Text(stringResource(R.string.settings_debug_fixtures_button)) }
                 }
             }
         }

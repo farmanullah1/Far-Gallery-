@@ -163,7 +163,7 @@ class VaultCryptoAndMigrationTest {
         }
 
         val migrated = Room.databaseBuilder(app, FarDatabase::class.java, dbFile.name)
-            .addMigrations(FarDatabase.MIGRATION_1_2, FarDatabase.MIGRATION_2_3)
+            .addMigrations(*FarDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {
