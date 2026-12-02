@@ -3,6 +3,8 @@ package com.example.feature.files
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
 import android.provider.DocumentsContract
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -22,11 +24,15 @@ import com.example.core.common.resolveTitle
 import com.example.core.common.safeParseMediaUri
 import com.example.core.common.userSummary
 import com.example.core.common.userTitle
+import com.example.core.media.MediaScanner
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.core.database.FarDatabase
 import com.example.core.database.FileFavorite
 import com.example.core.database.FolderGrant
+import com.example.core.storage.BulkRenameMode
+import com.example.core.storage.BulkRenamePlanner
+import com.example.core.storage.BulkRenamePreview
 import com.example.core.storage.Checksums
 import com.example.core.storage.Collision
 import com.example.core.storage.DocEntry
@@ -65,6 +71,7 @@ sealed interface FilesEvent {
     data class OpenFile(val uri: Uri, val mime: String) : FilesEvent
     data class Share(val uris: List<Uri>) : FilesEvent
     data class AskRename(val entry: FileEntry) : FilesEvent
+    data class AskBulkRename(val entries: List<FileEntry>) : FilesEvent
     data class AskDelete(val entries: List<FileEntry>) : FilesEvent
     data class AskZip(val entries: List<FileEntry>) : FilesEvent
     data class AskConflict(val conflictingNames: List<String>, val totalCount: Int, val isMove: Boolean) : FilesEvent
@@ -102,6 +109,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     private var transferObserverJob: Job? = null
     private var activeTransferOpId: String? = null
     private var searchJob: Job? = null
+    private var pendingRegrantUri: String? = null
     private val exposedTrees = MutableStateFlow(
         ExposedDocumentsStore.listExposed(app).map { it.treeUri }.toSet()
     )
@@ -123,17 +131,43 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                     grantsCache = q.grants
                     starredList = q.favs
                     pinnedCache = q.pinned
+                    val persistedSet = runCatching {
+                        ctx.contentResolver.persistedUriPermissions
+                            .filter { it.isReadPermission }
+                            .map { it.uri.toString() }
+                            .toSet()
+                    }.getOrDefault(emptySet())
+                    val grantHealth = withContext(Dispatchers.IO) {
+                        q.grants.associate { g ->
+                            val uri = safeParseMediaUri(g.treeUri)
+                            val ok = uri != null && (g.treeUri in persistedSet) &&
+                                runCatching { DocumentFile.fromTreeUri(ctx, uri)?.exists() == true }.getOrDefault(false)
+                            val usage: Float? = if (ok && g.treeUri.contains("primary", ignoreCase = true)) {
+                                runCatching {
+                                    val stat = StatFs(Environment.getExternalStorageDirectory().path)
+                                    val total = stat.totalBytes.toFloat().coerceAtLeast(1f)
+                                    val used = (stat.totalBytes - stat.availableBytes).coerceAtLeast(0L).toFloat()
+                                    (used / total).coerceIn(0f, 1f)
+                                }.getOrNull()
+                            } else null
+                            g.treeUri to (ok to usage)
+                        }
+                    }
                     val places = buildList {
                         if (q.favs.isNotEmpty()) add(Place("starred", "Starred (${q.favs.size})", Icons.Filled.Star))
                         q.pinned.forEach { p -> add(Place("pin_${p.id}", p.label, Icons.Filled.Bookmark)) }
                         q.grants.forEach {
+                            val (ok, usage) = grantHealth[it.treeUri] ?: (true to null)
                             add(
                                 Place(
                                     id = it.treeUri,
                                     label = it.displayName,
                                     icon = Icons.Filled.Folder,
+                                    usedFraction = usage,
+                                    available = ok,
                                     isGrant = true,
                                     isExposedToPicker = it.treeUri in q.exposed,
+                                    subtitle = if (!ok) ctx.getString(R.string.files_grant_unavailable_hint) else null,
                                 )
                             )
                         }
@@ -195,7 +229,41 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
             )
         }
         val name = DocumentFile.fromTreeUri(ctx, uri)?.name ?: "Folder"
+        val oldRegrant = pendingRegrantUri
+        pendingRegrantUri = null
+        if (oldRegrant != null && oldRegrant != uri.toString()) {
+            db.folders().remove(oldRegrant)
+            ExposedDocumentsStore.unexposeFolder(ctx, oldRegrant)
+        }
         db.folders().add(FolderGrant(uri.toString(), name, System.currentTimeMillis()))
+        if (tree?.toString() == uri.toString() || oldRegrant == tree?.toString()) {
+            openPlace(uri.toString())
+        }
+    }
+
+    override fun regrantFolder(placeId: String) {
+        pendingRegrantUri = placeId
+        _events.tryEmit(FilesEvent.PickFolder)
+    }
+
+    override fun removeGrant(placeId: String) {
+        viewModelScope.launch {
+            db.folders().remove(placeId)
+            ExposedDocumentsStore.unexposeFolder(ctx, placeId)
+            if (tree?.toString() == placeId) {
+                tree = null
+                stack.clear()
+                _ui.update {
+                    it.copy(
+                        selectedPlaceId = null,
+                        crumbs = emptyList(),
+                        selection = emptySet(),
+                        folderSummary = null,
+                    )
+                }
+            }
+            _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_grant_removed)))
+        }
     }
 
     override fun openPlace(id: String) {
@@ -447,7 +515,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         when {
             mime.startsWith("image/") -> _events.tryEmit(FilesEvent.OpenGalleryMedia(uri, name, isVideo = false))
             mime.startsWith("video/") -> _events.tryEmit(FilesEvent.OpenGalleryMedia(uri, name, isVideo = true))
-            isZip || mime == "application/pdf" || mime.startsWith("text/") || mime in setOf("application/json", "application/xml") ->
+            isZip || mime == "application/pdf" || isTextLikeFile(mime, name) ->
                 _events.tryEmit(FilesEvent.PreviewFile(uri, mime, name))
             else -> _events.tryEmit(FilesEvent.OpenFile(uri, mime))
         }
@@ -622,9 +690,83 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                     selectedDocs.map { d -> FileEntry(d.docId, d.name, d.isDir, d.size, null, "", d.mime, d.canRename, d.canDelete, d.canMove) }
                 )
             )
+            "rename" -> if (selectedDocs.size == 1) {
+                val d = selectedDocs.first()
+                _events.tryEmit(
+                    FilesEvent.AskRename(
+                        FileEntry(d.docId, d.name, d.isDir, d.size, null, "", d.mime, d.canRename, d.canDelete, d.canMove)
+                    )
+                )
+            } else {
+                _events.tryEmit(
+                    FilesEvent.AskBulkRename(
+                        selectedDocs.map { d -> FileEntry(d.docId, d.name, d.isDir, d.size, null, "", d.mime, d.canRename, d.canDelete, d.canMove) }
+                    )
+                )
+            }
             "delete" -> _events.tryEmit(
                 FilesEvent.AskDelete(
                     selectedDocs.map { d -> FileEntry(d.docId, d.name, d.isDir, d.size, null, "", d.mime, d.canRename, d.canDelete, d.canMove) }
+                )
+            )
+        }
+    }
+
+    fun previewBulkRename(
+        entries: List<FileEntry>,
+        mode: BulkRenameMode,
+        prefixOrFind: String,
+        replaceWith: String = "",
+        startIndex: Int = 1,
+        padDigits: Int = 2,
+    ): List<BulkRenamePreview> {
+        val docs = entries.mapNotNull { find(it) }
+        val siblings = raw.map { it.name }.toSet()
+        return BulkRenamePlanner.plan(
+            items = docs,
+            existingSiblingNames = siblings,
+            mode = mode,
+            prefixOrFind = prefixOrFind,
+            replaceWith = replaceWith,
+            startIndex = startIndex,
+            padDigits = padDigits,
+        )
+    }
+
+    fun confirmBulkRename(
+        entries: List<FileEntry>,
+        mode: BulkRenameMode,
+        prefixOrFind: String,
+        replaceWith: String = "",
+        startIndex: Int = 1,
+        padDigits: Int = 2,
+    ) {
+        val t = tree ?: return
+        val plan = previewBulkRename(entries, mode, prefixOrFind, replaceWith, startIndex, padDigits)
+            .filter { it.canRename && !it.conflict && it.newName != it.oldName }
+        if (plan.isEmpty()) {
+            _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_bulk_rename_none)))
+            return
+        }
+        _ui.update { it.copy(selection = emptySet()) }
+        runOp(ctx.getString(R.string.files_bulk_renaming), plan.size) { step ->
+            var renamed = 0
+            var failed = 0
+            plan.forEachIndexed { i, item ->
+                step(i, item.oldName)
+                when (val res = ops.rename(t, item.docId, item.newName)) {
+                    is FarResult.Ok -> renamed++
+                    is FarResult.Err -> {
+                        failed++
+                        LocalDiagnostics.recordEvent(ctx, res.error.code, "files_bulk_rename", res.error.userTitle())
+                    }
+                }
+            }
+            if (renamed > 0) MediaScanner.notifyMediaChanged()
+            _events.tryEmit(
+                FilesEvent.Message(
+                    if (failed == 0) ctx.getString(R.string.files_bulk_rename_done, renamed)
+                    else ctx.getString(R.string.files_bulk_rename_partial, renamed, failed)
                 )
             )
         }
@@ -659,7 +801,10 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                 return@runOp
             }
             when (val res = ops.extractZip(t, parent, matched)) {
-                is FarResult.Ok -> _events.tryEmit(FilesEvent.Message("Extracted ${res.value} file(s)"))
+                is FarResult.Ok -> {
+                    MediaScanner.notifyMediaChanged()
+                    _events.tryEmit(FilesEvent.Message("Extracted ${res.value} file(s)"))
+                }
                 is FarResult.Err -> {
                     LocalDiagnostics.recordEvent(ctx, res.error.code, "files_unzip", res.error.userTitle())
                     _events.tryEmit(FilesEvent.Message("ZIP extraction stopped (${res.error.code}). Original archive is intact."))
@@ -720,7 +865,10 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                 runOp("Extracting", 1) { step ->
                     step(0, zip.name)
                     when (val res = ops.extractZip(t, parent, zip)) {
-                        is FarResult.Ok -> _events.tryEmit(FilesEvent.Message("Extracted ${res.value} file(s)"))
+                        is FarResult.Ok -> {
+                            MediaScanner.notifyMediaChanged()
+                            _events.tryEmit(FilesEvent.Message("Extracted ${res.value} file(s)"))
+                        }
                         is FarResult.Err -> {
                             LocalDiagnostics.recordEvent(ctx, res.error.code, "files_unzip", res.error.userTitle())
                             _events.tryEmit(FilesEvent.Message("ZIP extraction stopped. ${res.error.userSummary()}"))
@@ -755,7 +903,10 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         }
         viewModelScope.launch(Dispatchers.IO) {
             when (val res = ops.rename(t, e.id, newName)) {
-                is FarResult.Ok -> load()
+                is FarResult.Ok -> {
+                    MediaScanner.notifyMediaChanged()
+                    load()
+                }
                 is FarResult.Err -> {
                     LocalDiagnostics.recordEvent(ctx, res.error.code, "files_rename", res.error.userTitle())
                     _events.tryEmit(FilesEvent.Message("This provider doesn't allow renaming here."))
@@ -768,14 +919,17 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         val t = tree ?: return
         runOp("Deleting", entries.size) { step ->
             var failed = 0
+            var deleted = 0
             entries.forEachIndexed { i, e ->
                 step(i, e.name)
                 val res = ops.delete(t, e.id)
-                if (res is FarResult.Err) {
+                if (res is FarResult.Ok) deleted++
+                else if (res is FarResult.Err) {
                     failed++
                     LocalDiagnostics.recordEvent(ctx, res.error.code, "files_delete", res.error.userTitle())
                 }
             }
+            if (deleted > 0) MediaScanner.notifyMediaChanged()
             if (failed > 0) _events.tryEmit(FilesEvent.Message("$failed item(s) couldn't be deleted. They were left in place."))
         }
     }
@@ -785,6 +939,10 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         val dst = tree ?: return
         if (stack.isEmpty()) return
         val parent = stack.last().first
+        if (c.move && c.tree == dst && c.srcParentDocId == parent) {
+            _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_same_folder_move)))
+            return
+        }
         viewModelScope.launch {
             val conflicts = withContext(Dispatchers.IO) { ops.findConflicts(dst, parent, c.items) }
             if (conflicts.isNotEmpty()) {
@@ -859,6 +1017,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                         val done = info.outputData.getInt(FileTransferWorker.KEY_DONE, 0)
                         val skipped = info.outputData.getInt(FileTransferWorker.KEY_SKIPPED, 0)
                         val failed = info.outputData.getInt(FileTransferWorker.KEY_FAILED, 0)
+                        if (done > 0) MediaScanner.notifyMediaChanged()
                         if (isMove && failed == 0) clip = null
                         _events.tryEmit(
                             FilesEvent.Message(

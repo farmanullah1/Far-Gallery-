@@ -132,11 +132,12 @@ class CameraActivity : AppCompatActivity() {
         }
     }
 
-    private fun openInGallery(uri: Uri) {
+    private fun openInGallery(uri: Uri, isVideo: Boolean) {
         runCatching {
+            val fallbackMime = if (isVideo) "video/*" else "image/*"
             startActivity(
                 Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, contentResolver.getType(uri) ?: "image/*")
+                    .setDataAndType(uri, contentResolver.getType(uri) ?: fallbackMime)
                     .setPackage(packageName)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             )
@@ -172,7 +173,7 @@ class CameraActivity : AppCompatActivity() {
 fun CameraHost(
     vm: CameraViewModel,
     onClose: () -> Unit,
-    onOpenLast: (Uri) -> Unit,
+    onOpenLast: (Uri, Boolean) -> Unit,
     onEditLastScan: ((Uri) -> Unit)? = null,
     onScanPdfSaved: ((Uri) -> Unit)? = null,
 ) {
@@ -242,7 +243,7 @@ fun CameraHost(
         onDismissQr = vm::dismissQr,
         onShutter = vm::shutter,
         onFlip = vm::flip,
-        onOpenLast = { state.lastCaptureUri?.let { safeParseMediaUri(it)?.let(onOpenLast) } },
+        onOpenLast = { state.lastCaptureUri?.let { safeParseMediaUri(it)?.let { uri -> onOpenLast(uri, state.lastCaptureIsVideo) } } },
         onEditLastScan = if (onEditLastScan != null) {
             { uriStr -> safeParseMediaUri(uriStr)?.let(onEditLastScan) }
         } else null,
@@ -265,8 +266,44 @@ fun CameraHost(
                 }
             }
         },
+        onExportScanPagesPdf = { pageUris ->
+            val parsed = pageUris.mapNotNull(::safeParseMediaUri)
+            if (parsed.isNotEmpty() && !exportingPdf) {
+                exportingPdf = true
+                scope.launch {
+                    val result = if (parsed.size == 1) {
+                        PdfExporter.exportImageToPdf(ctx, parsed.first(), "FarScan_${System.currentTimeMillis()}")
+                    } else {
+                        PdfExporter.exportMultiPagePdf(
+                            ctx = ctx,
+                            uris = parsed,
+                            mode = PdfExporter.PdfLayoutMode.PhotoBook,
+                            title = "FarScan_${System.currentTimeMillis()}",
+                        )
+                    }
+                    when (result) {
+                        is FarResult.Ok -> {
+                            vm.clearScanPages()
+                            scanToast = ctx.getString(R.string.viewer_pdf_saved)
+                            onScanPdfSaved?.invoke(result.value)
+                        }
+                        is FarResult.Err -> {
+                            LocalDiagnostics.recordEvent(ctx, result.error.code, "camera_multipage_pdf", result.error.userTitle())
+                            scanToast = ctx.getString(R.string.viewer_pdf_failed)
+                        }
+                    }
+                    exportingPdf = false
+                }
+            }
+        },
         scanToast = scanToast,
         onDismissScanToast = { scanToast = null },
+        onVideoQuality = vm::setVideoQuality,
+        onToggleAudioMute = vm::toggleAudioMute,
+        onMoveScanPage = vm::moveScanPage,
+        onRemoveScanPage = vm::removeScanPage,
+        onRetakeScanPage = vm::retakeScanPage,
+        onClearScanPages = vm::clearScanPages,
         onClose = onClose,
         onRequestPermission = { launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) },
         lastThumbnail = { uri -> AsyncImage(uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) },

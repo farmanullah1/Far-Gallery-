@@ -146,7 +146,7 @@ class LibraryStatsWidgetProvider : AppWidgetProvider() {
             val openSearch = PendingIntent.getActivity(
                 ctx,
                 103,
-                Intent(Intent.ACTION_VIEW, Uri.parse("farGallery://search"), ctx, MainActivity::class.java)
+                Intent(Intent.ACTION_VIEW, Uri.parse("fargallery://search"), ctx, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 flags,
             )

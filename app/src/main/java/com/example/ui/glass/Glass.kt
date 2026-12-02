@@ -41,8 +41,10 @@ fun Modifier.glass(
 ): Modifier {
     val g = LocalGlass.current
     val reduce = LocalReduceTransparency.current || forceFallback
-    val border = Brush.verticalGradient(listOf(g.borderTop, g.borderBottom))
-    val base = if (elevated) {
+    val border = remember(g.borderTop, g.borderBottom) {
+        Brush.verticalGradient(listOf(g.borderTop, g.borderBottom))
+    }
+    val base = if (elevated && !g.highContrast) {
         this.shadow(10.dp, shape, ambientColor = Color.Black.copy(0.12f), spotColor = Color.Black.copy(0.12f))
     } else {
         this
@@ -50,25 +52,27 @@ fun Modifier.glass(
 
     if (reduce) {
         return base.clip(shape)
-            .background(g.fallback.copy(alpha = 0.96f))
-            .border(0.75.dp, border, shape)
+            .background(if (g.highContrast) g.fallback else g.fallback.copy(alpha = 0.96f))
+            .border(g.borderWidth, border, shape)
     }
 
-    val surfaceBrush = when (kind) {
-        GlassKind.Sheet, GlassKind.Overlay -> Brush.verticalGradient(
-            listOf(g.tintStrong.copy(alpha = 0.96f), g.fallback.copy(alpha = 0.92f))
-        )
-        GlassKind.Chip -> Brush.verticalGradient(
-            listOf(g.tintStrong.copy(alpha = 0.90f), g.tint.copy(alpha = 0.86f))
-        )
-        GlassKind.Bar -> Brush.verticalGradient(
-            listOf(g.tintStrong.copy(alpha = 0.93f), g.tint.copy(alpha = 0.88f))
-        )
+    val surfaceBrush = remember(g, kind) {
+        when (kind) {
+            GlassKind.Sheet, GlassKind.Overlay -> Brush.verticalGradient(
+                listOf(g.tintStrong.copy(alpha = 0.96f), g.fallback.copy(alpha = 0.92f))
+            )
+            GlassKind.Chip -> Brush.verticalGradient(
+                listOf(g.tintStrong.copy(alpha = 0.90f), g.tint.copy(alpha = 0.86f))
+            )
+            GlassKind.Bar -> Brush.verticalGradient(
+                listOf(g.tintStrong.copy(alpha = 0.93f), g.tint.copy(alpha = 0.88f))
+            )
+        }
     }
 
     return base.clip(shape)
         .background(surfaceBrush)
-        .border(0.75.dp, border, shape)
+        .border(g.borderWidth, border, shape)
 }
 
 @Composable

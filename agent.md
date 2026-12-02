@@ -8,7 +8,7 @@
 - **One-Line Description:** Strict-offline, local-first Android photo/video gallery, camera, non-destructive photo editor, video trimmer, and Storage Access Framework (SAF) file manager.
 - **Long Description:** Far Gallery is a privacy-focused Android 11+ (API 30+) media suite built with Kotlin and Jetpack Compose. It merges `INTERNET` and `ACCESS_NETWORK_STATE` permission removals (`tools:node="remove"`), strips Google DataTransport telemetry components, and enforces that policy via a custom Gradle manifest verification task (`verifyNoInternetPermission`). All intelligence features—natural-language offline search parsing, on-device OCR indexing (ML Kit), QR/barcode scanning, duplicate SHA-256 detection, burst grouping, blur detection, RGB histograms, and non-destructive image/PDF/video editing—execute completely on-device using MediaStore, Room, SAF, CameraX, Media3, and bundled ML Kit models.
 - **Problem It Solves & Target Users:** Replaces fragmented, cloud-tethered stock gallery, camera, and file-manager apps for privacy-conscious Android users, photographers, and power users who manage large local photo/video libraries, SD cards/USB SAF folders, or documents offline without accounts, telemetry, or cloud lock-in.
-- **Current Stage:** Feature-complete MVP currently undergoing a structured engineering hardening and architecture campaign (**P00–P60**, tracked in `FAR_PROGRESS.md`, with **P00–P04** completed and **P05** performance/large-library work present on disk). All JVM/Robolectric tests verify logic, Room migrations, and Compose behavior locally; live physical hardware behaviors (Camera2 capture, Media3 hardware video codecs, physical SAF multi-app handoffs) remain unverified in the cloud build container.
+- **Current Stage:** Feature-complete offline Android media suite having completed Phases 1–7 of `Far_Gallery_Complete_Product_Plan_and_AI_Studio_Prompt.md` (with 20 unit/Robolectric/Compose test files, 135 tests passing, 0 lint errors, and `:app:compileReleaseKotlin` + `:app:verifyNoInternetPermission` green). Live physical hardware behaviors (CameraX hardware capture, Media3 hardware video codecs, biometric hardware prompt UI, physical USB/SD SAF multi-app handoffs) remain unverified in the no-emulator build container.
 
 ### Repository Layout at a Glance
 
@@ -18,9 +18,9 @@
 │   ├── src/main/                 # Production Android code, manifest, and XML/drawable/font resources
 │   ├── src/debug/                # Debug-only large-library fixture generator UI and DebugToolsProvider
 │   ├── src/release/              # Release no-op DebugToolsProvider stub
-│   ├── src/test/                 # JVM & Robolectric test suites (14 test files)
+│   ├── src/test/                 # JVM & Robolectric test suites (20 test files)
 │   ├── src/androidTest/          # Device/emulator instrumented tests (2 files; not runnable in container)
-│   ├── schemas/                  # Exported Room SQLite schema JSON snapshots (`1.json`, `2.json`, `3.json`, `5.json`)
+│   ├── schemas/                  # Exported Room SQLite schema JSON snapshots (`1.json`..`5.json`)
 │   ├── build.gradle.kts          # App Gradle config, signing configs, dependencies, `verifyNoInternetPermission`
 │   └── proguard-rules.pro        # R8/ProGuard keep rules for Room, CameraX, Media3, ML Kit
 ├── docs/                         # Engineering specs, architecture proposal, perf budgets, and license inventory
@@ -60,8 +60,8 @@ All versions below come directly from `gradle/libs.versions.toml` and `app/build
 | **Media & Imaging** | Coil Compose + Coil Video, Media3 (ExoPlayer, UI, Transformer) | Coil `2.7.0`, Media3 `1.5.1` | Async image/video thumbnails, hardware-accelerated video playback & trimming |
 | **Camera** | CameraX (`camera-core`, `camera2`, `lifecycle`, `view`, `video`) | `1.5.0` | `LifecycleCameraController` preview/photo/video/QR analysis + Camera2 characteristics probe |
 | **On-Device ML** | ML Kit Text Recognition & Barcode Scanning | `16.0.1`, `17.3.0` | Bundled offline OCR indexing (`OcrIndexer`) and live QR/barcode scanning (`CameraManager`) |
-| **Background Work** | WorkManager (`work-runtime-ktx`) | `2.10.0` | `OcrIndexWorker` background OCR indexing and `FileTransferWorker` (worker defined, currently unused by UI) |
-| **Storage / Security** | AndroidX DocumentFile, AndroidX Biometric (`biometric`) | `1.1.0`, `1.1.0` | SAF tree traversal/operations; `biometric` dependency present on classpath (currently unwired in UI) |
+| **Background Work** | WorkManager (`work-runtime-ktx`) | `2.10.0` | `OcrIndexWorker` background OCR indexing and durable `FileTransferWorker` SAF copy/move jobs (`TransferJobStore`) |
+| **Storage / Security** | AndroidX DocumentFile, AndroidX Biometric (`biometric`) | `1.1.0`, `1.1.0` | SAF tree traversal/operations, verified SAF `MediaBackup`, and whole-app `Biometric` / device-credential `AppLockGate` |
 | **Diagnostics & QA** | LeakCanary (`debugImplementation`), Android `StrictMode` | `2.14` | Debug memory leak detection & disk/SQLite main-thread enforcement |
 | **Testing** | JUnit, Robolectric, Compose UI Test JUnit4, Room Testing, Coroutines Test | JUnit `4.13.2`, Robolectric `4.16.1`, Test Core `1.6.1` | Local JVM + Robolectric UI/DB/manifest/SAF verification (`forkEvery = 1L`) |
 | **Backend / Cloud** | None (Strict Offline) | — | No backend, Firebase, REST client, or analytics; `INTERNET` permission stripped |
@@ -558,7 +558,9 @@ gradle :app:connectedDebugAndroidTest --console=plain
 | Photo Editor, Collage & PDF export | `feature/editor/EditorScreen.kt`, `CollageEngine.kt`, `PdfExporter.kt`, `CreationStudioDialog.kt` |
 | CameraX controller, Camera2 probing, QR parser, Camera UI | `feature/camera/CameraManager.kt`, `CameraScreen.kt`, `QrParser.kt` |
 | Duplicates (SHA-256), Burst best-frame, Laplacian Blur review | `app/src/main/java/com/example/feature/duplicates/Duplicates.kt` |
-| SAF File Manager, PDF/Text/Hex/ZIP previews, SafeZip, DocumentsProvider | `feature/files/FilesScreen.kt`, `FilesViewModel.kt`, `FilePreview.kt`, `core/storage/DocumentOps.kt`, `FarDocumentsProvider.kt` |
+| SAF File Manager, PDF/Text/Hex/ZIP previews, SafeZip, MediaBackup, DocumentsProvider | `feature/files/FilesScreen.kt`, `FilesViewModel.kt`, `FilePreview.kt`, `core/storage/DocumentOps.kt`, `MediaBackup.kt`, `FarDocumentsProvider.kt` |
+| Unified Operations queue UI & SIM Service Connections adapter | `feature/operations/OperationsScreen.kt`, `feature/connections/ConnectionsScreen.kt`, `core/integration/simservice/SimServiceGateway.kt` |
+| Whole-app Biometric App Lock & FLAG_SECURE guard | `core/common/AppLock.kt` |
 | Storage Analyzer, Folder Exclusions/Hidden rules & Trash Manager | `feature/storage/StorageAnalyzerScreen.kt`, `TrashManagerScreen.kt`, `app/LibraryDetailScreens.kt` |
 | Preferences DataStore (`FarSettings`), Settings screen & video resume positions | `app/src/main/java/com/example/feature/settings/SettingsScreen.kt` |
 | Home widget (`LibraryStatsWidgetProvider`) & QS theme tile (`ThemeTileService`) | `app/src/main/java/com/example/app/LibraryStatsBridge.kt` |

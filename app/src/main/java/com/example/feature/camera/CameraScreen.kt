@@ -25,25 +25,32 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BurstMode
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContactPage
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
@@ -53,14 +60,19 @@ import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -121,6 +133,13 @@ enum class CameraMode(val label: String, val labelRes: Int) {
 
 enum class FlashMode { Off, Auto, On }
 
+enum class VideoQualityOption(val label: String) {
+    UHD("4K"),
+    FHD("1080p"),
+    HD("720p"),
+    SD("480p"),
+}
+
 /** Everything shown is derived from REAL capabilities queried from CameraInfo & Camera2; nothing is assumed. */
 @Immutable
 data class CameraCapabilities(
@@ -136,6 +155,8 @@ data class CameraCapabilities(
     val maxFps: Int = 30,
     val hasOpticalStabilization: Boolean = false,
     val focalLengthsMm: List<Float> = emptyList(),
+    val supportedVideoQualities: List<VideoQualityOption> = emptyList(),
+    val supportsAudio: Boolean = true,
 )
 
 internal fun formatHardwareSummary(caps: CameraCapabilities): String = buildList {
@@ -168,6 +189,11 @@ data class CameraUiState(
     val permissionGranted: Boolean = true,
     val micPermissionGranted: Boolean = true,
     val error: ErrorInfo? = null,
+    val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
+    val audioMuted: Boolean = false,
+    val lastCaptureIsVideo: Boolean = false,
+    val scanPages: List<String> = emptyList(),
+    val retakeScanIndex: Int? = null,
 )
 
 @Composable
@@ -198,6 +224,13 @@ fun CameraScreen(
     onExportLastScanPdf: ((String) -> Unit)? = null,
     scanToast: String? = null,
     onDismissScanToast: () -> Unit = {},
+    onVideoQuality: (VideoQualityOption) -> Unit = {},
+    onToggleAudioMute: () -> Unit = {},
+    onMoveScanPage: (Int, Int) -> Unit = { _, _ -> },
+    onRemoveScanPage: (Int) -> Unit = {},
+    onRetakeScanPage: (Int) -> Unit = {},
+    onClearScanPages: () -> Unit = {},
+    onExportScanPagesPdf: ((List<String>) -> Unit)? = null,
 ) {
     if (!state.permissionGranted) {
         Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -229,15 +262,17 @@ fun CameraScreen(
 
     var expanded by remember { mutableStateOf(false) }
     var showEvSlider by remember { mutableStateOf(false) }
+    var showScanStack by remember { mutableStateOf(false) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var flipTurns by remember { mutableFloatStateOf(0f) }
     val haptic = LocalHapticFeedback.current
     val previewView = remember { mutableStateOf<PreviewView?>(null) }
     val ctx = LocalContext.current
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
+        val squareSide = minOf(maxWidth, (maxHeight - 320.dp).coerceAtLeast(180.dp))
         val viewfinder = if (state.mode == CameraMode.Square) {
-            Modifier.align(Alignment.TopCenter).padding(top = 96.dp).fillMaxWidth().aspectRatio(1f)
+            Modifier.align(Alignment.TopCenter).padding(top = 96.dp).size(squareSide)
         } else {
             Modifier.fillMaxSize().padding(top = 96.dp, bottom = 230.dp)
         }
@@ -351,13 +386,13 @@ fun CameraScreen(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    state.mode == CameraMode.Video && !state.micPermissionGranted -> Row(
+                    state.mode == CameraMode.Video && (!state.micPermissionGranted || state.audioMuted) -> Row(
                         Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color.Black.copy(alpha = 0.68f))
                             .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
-                            .clickable(onClick = onRequestPermission)
+                            .clickable(onClick = { if (!state.micPermissionGranted) onRequestPermission() else onToggleAudioMute() })
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                             .testTag("camera_mic_muted_pill"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -371,6 +406,16 @@ fun CameraScreen(
                             fontWeight = FontWeight.Medium,
                         )
                     }
+                    state.mode == CameraMode.Scan && state.retakeScanIndex != null -> Text(
+                        text = stringResource(R.string.camera_scan_retake_badge, state.retakeScanIndex + 1),
+                        color = Color.Black,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .background(FarPalette.CameraYellow, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("camera_retake_badge_pill"),
+                    )
                 }
 
                 CircleIcon(
@@ -442,6 +487,32 @@ fun CameraScreen(
                             onClick = onToggleQr,
                             icon = Icons.Filled.QrCodeScanner,
                         )
+                        if (state.mode == CameraMode.Video && caps.supportsAudio && state.micPermissionGranted) {
+                            OptionChip(
+                                label = stringResource(if (state.audioMuted) R.string.camera_mic_muted else R.string.camera_mic_on),
+                                active = !state.audioMuted,
+                                onClick = onToggleAudioMute,
+                                icon = if (state.audioMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                modifier = Modifier.testTag("camera_audio_mute_chip"),
+                            )
+                        }
+                    }
+                    if (state.mode == CameraMode.Video && caps.supportedVideoQualities.size > 1 && !state.recording) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            caps.supportedVideoQualities.forEach { quality ->
+                                OptionChip(
+                                    label = quality.label,
+                                    active = state.videoQuality == quality,
+                                    onClick = { onVideoQuality(quality) },
+                                    modifier = Modifier.testTag("camera_quality_${quality.name.lowercase()}"),
+                                )
+                            }
+                        }
                     }
                     if (showEvSlider && caps.exposureRange.endInclusive > caps.exposureRange.start) {
                         Row(
@@ -556,12 +627,15 @@ fun CameraScreen(
                     )
                 }
             }
-            if (state.lastCaptureWasScan && state.lastCaptureUri != null && (onEditLastScan != null || onExportLastScanPdf != null)) {
+            val showScanControls = (state.lastCaptureWasScan && state.lastCaptureUri != null) ||
+                (state.mode == CameraMode.Scan && state.scanPages.isNotEmpty())
+            if (showScanControls && (onEditLastScan != null || onExportLastScanPdf != null || onExportScanPagesPdf != null)) {
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (onEditLastScan != null) {
+                    if (state.lastCaptureWasScan && state.lastCaptureUri != null && onEditLastScan != null) {
                         Row(
                             Modifier
                                 .minimumInteractiveComponentSize()
@@ -582,14 +656,43 @@ fun CameraScreen(
                             )
                         }
                     }
-                    if (onExportLastScanPdf != null) {
+                    if (state.mode == CameraMode.Scan && state.scanPages.isNotEmpty()) {
+                        Row(
+                            Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.Black.copy(alpha = 0.78f))
+                                .border(0.75.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                                .clickable { showScanStack = true }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .testTag("camera_scan_stack_pill"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.camera_scan_stack, state.scanPages.size),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    val canExportMulti = state.scanPages.isNotEmpty() && onExportScanPagesPdf != null
+                    val canExportSingle = state.lastCaptureWasScan && state.lastCaptureUri != null && onExportLastScanPdf != null
+                    if (canExportMulti || canExportSingle) {
                         Row(
                             Modifier
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color.Black.copy(alpha = 0.78f))
                                 .border(0.75.dp, FarPalette.CameraYellow.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
-                                .clickable { onExportLastScanPdf(state.lastCaptureUri) }
+                                .clickable {
+                                    if (canExportMulti) {
+                                        onExportScanPagesPdf!!.invoke(state.scanPages)
+                                    } else if (state.lastCaptureUri != null) {
+                                        onExportLastScanPdf?.invoke(state.lastCaptureUri)
+                                    }
+                                }
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                                 .testTag("camera_scan_pdf_pill"),
                             verticalAlignment = Alignment.CenterVertically,
@@ -597,7 +700,8 @@ fun CameraScreen(
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, null, Modifier.size(16.dp), tint = FarPalette.CameraYellow)
                             Text(
-                                stringResource(R.string.viewer_export_pdf),
+                                if (state.scanPages.size > 1) stringResource(R.string.camera_scan_export_pdf, state.scanPages.size)
+                                else stringResource(R.string.viewer_export_pdf),
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -656,7 +760,145 @@ fun CameraScreen(
         }
 
         state.error?.let { ErrorCard(it, Modifier.align(Alignment.Center)) }
+
+        if (showScanStack && state.scanPages.isNotEmpty()) {
+            ScanStackDialog(
+                pages = state.scanPages,
+                lastThumbnail = lastThumbnail,
+                onMoveUp = { idx -> onMoveScanPage(idx, -1) },
+                onMoveDown = { idx -> onMoveScanPage(idx, 1) },
+                onRetake = { idx ->
+                    showScanStack = false
+                    onRetakeScanPage(idx)
+                },
+                onEdit = { uri ->
+                    showScanStack = false
+                    onEditLastScan?.invoke(uri)
+                },
+                onRemove = { idx ->
+                    onRemoveScanPage(idx)
+                    if (state.scanPages.size <= 1) showScanStack = false
+                },
+                onClear = {
+                    showScanStack = false
+                    onClearScanPages()
+                },
+                onExportPdf = {
+                    showScanStack = false
+                    onExportScanPagesPdf?.invoke(state.scanPages)
+                },
+                onDismiss = { showScanStack = false },
+            )
+        }
     }
+}
+
+@Composable
+private fun ScanStackDialog(
+    pages: List<String>,
+    lastThumbnail: @Composable (String) -> Unit,
+    onMoveUp: (Int) -> Unit,
+    onMoveDown: (Int) -> Unit,
+    onRetake: (Int) -> Unit,
+    onEdit: (String) -> Unit,
+    onRemove: (Int) -> Unit,
+    onClear: () -> Unit,
+    onExportPdf: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.camera_scan_sheet_title, pages.size)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(pages) { idx, uri ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.Black.copy(alpha = 0.25f)),
+                            ) {
+                                lastThumbnail(uri)
+                            }
+                            Text(
+                                stringResource(R.string.camera_scan_page_label, idx + 1),
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onMoveUp(idx) },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(48.dp).testTag("scan_page_up_$idx"),
+                            ) {
+                                Icon(Icons.Filled.ArrowUpward, stringResource(R.string.camera_move_page_up))
+                            }
+                            IconButton(
+                                onClick = { onMoveDown(idx) },
+                                enabled = idx < pages.lastIndex,
+                                modifier = Modifier.size(48.dp).testTag("scan_page_down_$idx"),
+                            ) {
+                                Icon(Icons.Filled.ArrowDownward, stringResource(R.string.camera_move_page_down))
+                            }
+                            IconButton(
+                                onClick = { onEdit(uri) },
+                                modifier = Modifier.size(48.dp).testTag("scan_page_edit_$idx"),
+                            ) {
+                                Icon(Icons.Filled.CropFree, stringResource(R.string.camera_scan_edit))
+                            }
+                            IconButton(
+                                onClick = { onRetake(idx) },
+                                modifier = Modifier.size(48.dp).testTag("scan_page_retake_$idx"),
+                            ) {
+                                Icon(Icons.Filled.Refresh, stringResource(R.string.camera_scan_retake_action))
+                            }
+                            IconButton(
+                                onClick = { onRemove(idx) },
+                                modifier = Modifier.size(48.dp).testTag("scan_page_remove_$idx"),
+                            ) {
+                                Icon(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onExportPdf,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("camera_scan_export_multipage_pdf"),
+            ) {
+                Text(stringResource(R.string.camera_scan_export_pdf, pages.size))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = onClear,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("camera_scan_clear_button"),
+                ) {
+                    Text(stringResource(R.string.camera_scan_clear), color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -709,6 +951,14 @@ private fun QrActionCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (parsed is QrPayload.Url && parsed.raw.startsWith("http://", ignoreCase = true)) {
+            Text(
+                text = stringResource(R.string.camera_qr_http_warning),
+                color = FarPalette.CameraYellow,
+                fontSize = 11.sp,
+                modifier = Modifier.testTag("camera_qr_http_warning"),
+            )
+        }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.End,

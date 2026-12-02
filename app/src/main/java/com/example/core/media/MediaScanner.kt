@@ -57,6 +57,7 @@ object MediaScanner {
             val now = System.currentTimeMillis()
             val dao = db.mediaAssets()
             val farIds = dao.allIdsWithCapturedByFar().toHashSet()
+            val cachedShaById = dao.withSha256().associateBy { it.mediaStoreId }
             val safeChunk = chunkSize.coerceIn(ChunkedMediaIterator.MIN_CHUNK_SIZE, ChunkedMediaIterator.MAX_CHUNK_SIZE)
             val versionHash = dataSource.mediaStoreVersion()
             var offset = 0
@@ -75,6 +76,13 @@ object MediaScanner {
                 if (batch.isEmpty()) break
                 val entities = batch.map { r ->
                     if (r.id > maxId) maxId = r.id
+                    val modSec = if (r.dateModifiedSec > 0L) r.dateModifiedSec else r.takenMs / 1000L
+                    val prev = cachedShaById[r.id]
+                    val cachedSha = if (prev != null && prev.sizeBytes == r.sizeBytes && prev.dateModifiedSec == modSec) {
+                        prev.sha256
+                    } else {
+                        null
+                    }
                     MediaAssetEntity(
                         mediaStoreId = r.id,
                         contentUri = r.uri.toString(),
@@ -85,10 +93,11 @@ object MediaScanner {
                         width = r.width,
                         height = r.height,
                         durationMs = r.durationMs,
+                        sha256 = cachedSha,
                         capturedByFar = r.id in farIds,
                         isTrashed = false,
                         dateTakenMs = r.takenMs,
-                        dateModifiedSec = r.takenMs / 1000L,
+                        dateModifiedSec = modSec,
                         lastSeenAt = now,
                         availability = AssetAvailability.PRESENT,
                     )
@@ -157,9 +166,8 @@ object MediaScanner {
                 )
             }
         }.also { res ->
-            if (res is FarResult.Ok) {
-                notifyMediaChanged()
-            } else if (res is FarResult.Err) {
+            notifyMediaChanged()
+            if (res is FarResult.Err) {
                 LocalDiagnostics.recordBreadcrumb(ctx, "scanner", "mark_captured_by_far", res.error.code)
             }
         }

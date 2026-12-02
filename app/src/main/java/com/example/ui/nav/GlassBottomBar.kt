@@ -101,7 +101,7 @@ fun PhotosSubNavBar(
             Box(
                 Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 40.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(19.dp))
                     .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
                     .clickable {
@@ -151,7 +151,8 @@ fun GlassBottomBar(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .testTag("bottom_dock"),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -177,7 +178,8 @@ fun GlassNavRail(
             .fillMaxHeight()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)
+            .testTag("nav_rail"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

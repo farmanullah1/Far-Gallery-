@@ -572,4 +572,119 @@
     <string name="settings_disk_cache_limit">تھمب نیل ڈسک کیش کی حد</string>
     <string name="settings_disk_cache_value">%1$d MB</string>
     <string name="settings_debug_fixtures_button">اسکیل اور فالٹ ٹیسٹ فکسچرز کھولیں (Debug)</string>
+
+    <!-- Phase 2: Search Orientation, Editable Query Chips, Editor & Tile Polish -->
+    <string name="search_orientation_label">رخ (Orientation)</string>
+    <string name="orientation_any">کوئی بھی</string>
+    <string name="orientation_portrait">عمودی (Portrait)</string>
+    <string name="orientation_landscape">افقی (Landscape)</string>
+    <string name="orientation_square">مربع (Square)</string>
+    <string name="search_filter_edited">ترمیم شدہ</string>
+    <string name="search_filter_camera">کیمرہ</string>
+    <string name="editor_recipe_restored">محفوظ شدہ ترمیم بحال ہو گئی</string>
+    <string name="editor_original_badge">اصل تصویر</string>
+    <string name="editor_reset_original">اصل حالت بحال کریں</string>
+    <string name="media_tile_unsupported">غیر تعاون یافتہ</string>
+
+    <!-- Phase 3: File Manager Locations, Bulk Rename & Previewer Upgrades -->
+    <string name="files_grant_unavailable_hint">فولڈر دستیاب نہیں یا رسائی منسوخ ہو گئی</string>
+    <string name="files_grant_regrant">دوبارہ اجازت دیں</string>
+    <string name="files_grant_remove">ہٹائیں</string>
+    <string name="files_grant_removed">فولڈر مقامات سے ہٹا دیا گیا</string>
+    <string name="files_same_folder_move">منتخب آئٹمز پہلے ہی اس فولڈر میں موجود ہیں۔</string>
+    <string name="files_bulk_rename_title">بلک نام تبدیلی (%1$d آئٹمز)</string>
+    <string name="files_bulk_rename_prefix_mode">پریفکس + نمبر</string>
+    <string name="files_bulk_rename_replace_mode">تلاش اور تبدیلی</string>
+    <string name="files_bulk_rename_prefix_label">نام کا پریفکس</string>
+    <string name="files_bulk_rename_find_label">نام میں تلاش کریں</string>
+    <string name="files_bulk_rename_replace_label">اس سے بدلیں</string>
+    <string name="files_bulk_rename_preview">پیش نظارہ:</string>
+    <string name="files_bulk_rename_conflict">موجودہ فائل سے ٹکراؤ</string>
+    <string name="files_bulk_renaming">فائلوں کے نام بدلے جا رہے ہیں</string>
+    <string name="files_bulk_rename_none">کوئی درست تبدیلی موجود نہیں۔</string>
+    <string name="files_bulk_rename_done">%1$d آئٹمز کا نام بدل دیا گیا</string>
+    <string name="files_bulk_rename_partial">%1$d کا نام بدلا گیا، %2$d ناکام رہے</string>
+    <string name="files_preview_truncated">پہلے 256 KB دکھائے جا رہے ہیں — فائل کٹنے سے بچانے کے لیے ترمیم بند ہے</string>
+    <string name="files_hex_offset_range">آفسیٹ 0x%1$X · %2$d بائٹس</string>
+    <string name="files_hex_prev">پچھلے 4 KB</string>
+    <string name="files_hex_next">اگلے 4 KB</string>
+    <string name="files_zip_preview_truncated">پہلے 500 اندراجات دکھائے جا رہے ہیں</string>
+    <string name="files_pdf_zoom_2x">2× زوم</string>
+    <string name="files_pdf_zoom_fit">فِٹ</string>
+
+    <!-- Phase 4: Camera Video Quality, Audio Toggle & Multi-Page Scan-to-PDF -->
+    <string name="camera_mic_on">مائیک آن</string>
+    <string name="camera_scan_stack">صفحات (%1$d)</string>
+    <string name="camera_scan_retake_badge">صفحہ %1$d دوبارہ لیں</string>
+    <string name="camera_scan_sheet_title">اسکین شدہ صفحات (%1$d)</string>
+    <string name="camera_scan_page_label">صفحہ %1$d</string>
+    <string name="camera_scan_retake_action">دوبارہ لیں</string>
+    <string name="camera_scan_export_pdf">PDF محفوظ کریں (%1$d)</string>
+    <string name="camera_scan_clear">صاف کریں</string>
+    <string name="camera_qr_http_warning">غیر خفیہ لنک (http://) — کھولنے سے پہلے چیک کریں</string>
+    <string name="camera_move_page_up">صفحہ اوپر لے جائیں</string>
+    <string name="camera_move_page_down">صفحہ نیچے لے جائیں</string>
+
+    <!-- Phase 5: Connections (SIM Service), Operations Queue, Privacy Dashboard & Media Backup -->
+    <string name="connections_title">کنکشنز</string>
+    <string name="connections_sim_service_title">SIM Service (Vault-Secure-App)</string>
+    <string name="connections_status_not_configured">سیٹ اپ نہیں ہے</string>
+    <string name="connections_status_not_installed">انسٹال نہیں ہے</string>
+    <string name="connections_status_unsupported">غیر تعاون یافتہ</string>
+    <string name="connections_status_ready">تیار ہے</string>
+    <string name="connections_status_connected">منسلک ہے</string>
+    <string name="connections_status_auth_required">تصدیق درکار ہے</string>
+    <string name="connections_status_unavailable">دستیاب نہیں</string>
+    <string name="connections_status_error">کنکشن کی خرابی</string>
+    <string name="connections_not_configured_body">اس بلڈ میں کوئی کمپینئن کنٹریکٹ ترتیب نہیں دیا گیا۔ گیلری، کیمرہ اور فائلیں بغیر SIM Service کے 100% آف لائن کام کرتی ہیں۔</string>
+    <string name="connections_open_action">کنکشن کی تفصیلات</string>
+    <string name="connections_contract_title">انضمام کا معاہدہ</string>
+    <string name="connections_contract_missing">کنٹریکٹ متعین نہیں — اس بلڈ میں کوئی پیکیج آئی ڈی، انٹینٹ یا اینڈ پوائنٹ فعال نہیں ہے۔</string>
+    <string name="connections_contract_version">پروٹوکول %1$s</string>
+    <string name="connections_security_title">سیکیورٹی اور آف لائن ضمانتیں</string>
+    <string name="connections_security_consent">کسی بھی محفوظ منتقلی سے پہلے صارف کی منظوری لازمی ہے</string>
+    <string name="connections_security_offline">سخت آف لائن پالیسی نافذ ہے (کوئی انٹرنیٹ اجازت نہیں)</string>
+    <string name="connections_security_privacy">کوئی SIM شناخت کنندہ، خفیہ کلید، یا نجی فائل نام لاگ نہیں ہوتا</string>
+    <string name="connections_refresh">صورتحال تازہ کریں</string>
+    <string name="operations_title">کارروائیاں</string>
+    <string name="operations_filter_all">سب</string>
+    <string name="operations_filter_active">جاری</string>
+    <string name="operations_filter_attention">توجہ درکار</string>
+    <string name="operations_filter_completed">مکمل</string>
+    <string name="operations_empty_title">دکھانے کے لیے کوئی کارروائی نہیں</string>
+    <string name="operations_empty_body">فائل ٹرانسفر، میڈیا بیک اپ، PDF برآمد اور بیچ ترامیم یہاں نظر آتی ہیں۔</string>
+    <string name="operations_ocr_running">آف لائن OCR اشاریہ سازی (%1$d%%)</string>
+    <string name="operations_details_retry">تفصیلات اور دوبارہ کوشش</string>
+    <string name="operations_cancel_transfer">منسوخ کریں</string>
+    <string name="operations_view_all">تمام کارروائیاں دیکھیں (%1$d)</string>
+    <string name="privacy_dashboard_title">پرائیویسی خلاصہ</string>
+    <string name="privacy_dashboard_app_lock_on">ایپ لاک: آن</string>
+    <string name="privacy_dashboard_app_lock_off">ایپ لاک: آف</string>
+    <string name="privacy_dashboard_exif_on">EXIF GPS ہٹانا: آن</string>
+    <string name="privacy_dashboard_exif_off">EXIF GPS ہٹانا: آف</string>
+    <string name="privacy_dashboard_ocr_indexed">OCR اشاریہ: %1$d آئٹمز</string>
+    <string name="privacy_dashboard_quarantine_count">قرنطینہ: %1$d آئٹمز</string>
+    <string name="settings_media_backup_button">لائبریری میڈیا کا فولڈر بیک اپ لیں</string>
+    <string name="media_backup_running">اصل میڈیا کا بیک اپ لیا جا رہا ہے</string>
+    <string name="media_backup_empty">بیک اپ کے لیے کوئی قابلِ رسائی تصویر یا ویڈیو موجود نہیں۔</string>
+    <string name="media_backup_done">SHA-256 تصدیق کے ساتھ %1$d آئٹمز کا بیک اپ مکمل</string>
+    <string name="media_backup_partial">%1$d کا بیک اپ مکمل، %2$d ناکام رہے</string>
+
+    <!-- Phase 7: Localization Parity Completion -->
+    <string name="collection_recent">حال ہی میں دیکھے گئے</string>
+    <string name="search_saved_title">محفوظ تلاشیں</string>
+    <string name="search_save_current">تلاش محفوظ کریں</string>
+    <string name="search_save_name_hint">تلاش کا نام</string>
+    <string name="search_tags_title">ٹیگز</string>
+    <string name="gallery_select_group">گروپ منتخب کریں</string>
+    <string name="gallery_deselect_group">انتخاب ختم کریں</string>
+    <string name="editor_straighten">سیدھا کریں</string>
+    <string name="editor_copy_edits">ترامیم کاپی کریں</string>
+    <string name="editor_paste_edits">ترامیم پیسٹ کریں</string>
+    <string name="editor_edits_copied">ترامیم کاپی ہو گئیں</string>
+    <string name="editor_reset_crop">کروپ ری سیٹ کریں</string>
+    <string name="viewer_export_pdf">PDF برآمد کریں</string>
+    <string name="viewer_pdf_saved">PDF Downloads/Far Gallery میں محفوظ ہو گئی</string>
+    <string name="viewer_pdf_failed">PDF برآمد نہیں ہو سکی</string>
+    <string name="camera_ev_reset_hint">0.0 پر ری سیٹ کرنے کے لیے EV بیج دبا کر رکھیں</string>
 </resources>

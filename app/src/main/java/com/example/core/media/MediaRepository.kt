@@ -62,6 +62,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 enum class MediaKind { All, Photos, Videos }
+enum class MediaOrientation { Portrait, Landscape, Square }
 enum class SortKey { Taken, Added, Modified, Name, Size }
 
 data class MediaFilter(
@@ -73,6 +74,7 @@ data class MediaFilter(
     val minSizeBytes: Long? = null,
     val minDateMs: Long? = null,
     val maxDateMs: Long? = null,
+    val orientation: MediaOrientation? = null,
     val onlyIds: Set<Long>? = null,
     val forceEmpty: Boolean = false,
     val trashedOnly: Boolean = false,
@@ -90,6 +92,7 @@ data class MediaRow(
     val width: Int,
     val height: Int,
     val relativePath: String?,
+    val dateModifiedSec: Long = 0L,
 )
 
 data class MediaLibraryStats(
@@ -237,6 +240,12 @@ internal fun queryMediaStore(
         args += it.toString()
         args += sec
     }
+    when (filter.orientation) {
+        MediaOrientation.Portrait -> sel.append(" AND (${MediaStore.MediaColumns.WIDTH} > 0 AND ${MediaStore.MediaColumns.HEIGHT} > ${MediaStore.MediaColumns.WIDTH})")
+        MediaOrientation.Landscape -> sel.append(" AND (${MediaStore.MediaColumns.HEIGHT} > 0 AND ${MediaStore.MediaColumns.WIDTH} > ${MediaStore.MediaColumns.HEIGHT})")
+        MediaOrientation.Square -> sel.append(" AND (${MediaStore.MediaColumns.WIDTH} > 0 AND ${MediaStore.MediaColumns.HEIGHT} > 0 AND ${MediaStore.MediaColumns.WIDTH} = ${MediaStore.MediaColumns.HEIGHT})")
+        null -> Unit
+    }
     filter.onlyIds?.let { ids ->
         if (ids.isEmpty()) return emptyList()
         val idClauses = ids.chunked(400).joinToString(" OR ") { chunk ->
@@ -276,6 +285,7 @@ internal fun queryMediaStore(
         MediaStore.MediaColumns.WIDTH,
         MediaStore.MediaColumns.HEIGHT,
         MediaStore.MediaColumns.RELATIVE_PATH,
+        MediaStore.MediaColumns.DATE_MODIFIED,
     )
     val out = ArrayList<MediaRow>(limit.coerceAtMost(500))
     resolver.query(base, projection, bundle, null)?.use { c ->
@@ -290,6 +300,7 @@ internal fun queryMediaStore(
         val iW = c.getColumnIndex(MediaStore.MediaColumns.WIDTH)
         val iH = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
         val iPath = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+        val iMod = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
         if (iId < 0 || iType < 0) return out
         while (c.moveToNext()) {
             val isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
@@ -297,6 +308,7 @@ internal fun queryMediaStore(
             val takenRaw = if (iTaken >= 0 && !c.isNull(iTaken)) c.getLong(iTaken) else 0L
             val addedSec = if (iAdded >= 0 && !c.isNull(iAdded)) c.getLong(iAdded) else 0L
             val taken = takenRaw.takeIf { it > 0L } ?: (addedSec * 1000L)
+            val modSec = if (iMod >= 0 && !c.isNull(iMod)) c.getLong(iMod).coerceAtLeast(0L) else (taken / 1000L)
             val collection = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             out += MediaRow(
                 id = id,
@@ -310,6 +322,7 @@ internal fun queryMediaStore(
                 width = if (iW >= 0 && !c.isNull(iW)) c.getInt(iW) else 0,
                 height = if (iH >= 0 && !c.isNull(iH)) c.getInt(iH) else 0,
                 relativePath = if (iPath >= 0 && !c.isNull(iPath)) c.getString(iPath) else null,
+                dateModifiedSec = modSec,
             )
         }
     }

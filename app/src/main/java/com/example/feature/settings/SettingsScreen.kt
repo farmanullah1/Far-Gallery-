@@ -82,6 +82,9 @@ import com.example.core.database.DbRecoveryPhase
 import com.example.core.database.DbRecoveryStateBus
 import com.example.core.database.OperationRecord
 import com.example.core.database.QuarantineItemEntity
+import com.example.core.integration.simservice.SimServiceStatusSnapshot
+import com.example.core.integration.simservice.UnavailableSimServiceGateway
+import com.example.feature.connections.ConnectionsSummaryCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -340,6 +343,10 @@ fun SettingsScreen(
     recentOperations: List<OperationRecord> = emptyList(),
     onDismissOperation: (String) -> Unit = {},
     onClearOperations: () -> Unit = {},
+    onOpenOperations: () -> Unit = {},
+    simSnapshot: SimServiceStatusSnapshot = UnavailableSimServiceGateway.inspectStatus(),
+    onOpenConnections: () -> Unit = {},
+    onBackupMediaToFolder: () -> Unit = {},
     onOpenDebugTools: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -371,12 +378,13 @@ fun SettingsScreen(
     val showPhotos = matchesSetting("photos", "memories", "resume", "video", "exif", "gps", "strip", "access")
     val showCamera = matchesSetting("camera", "grid", "level", "mirror", "selfie", "volume", "shutter")
     val showPrivacy = matchesSetting("privacy", "data", "ocr", "text", "app lock", "lock", "biometric", "fingerprint", "security", "hidden", "storage", "backup", "export", "import", "cache", "export library data")
+    val showConnections = matchesSetting("connections", "sim", "sim service", "vault-secure-app", "companion", "handoff")
     val showActivity = matchesSetting("activity", "history", "operations", "batch", "resize", "rename", "collage", "pdf", "transfer")
     val showDiagnostics = matchesSetting("diagnostics", "recovery", "logs", "crash", "report", "database")
     val showQuarantine = quarantineItems.isNotEmpty() && matchesSetting("quarantine", "unreadable", "corrupt", "skip")
     val showAbout = matchesSetting("about", "offline", "privacy", "app lock", "internet", "version")
     val anyVisible = showRecovery || showDefaults || showAppearance || showLanguage || showPhotos ||
-        showCamera || showPrivacy || showActivity || showDiagnostics || showQuarantine || showAbout
+        showCamera || showPrivacy || showConnections || showActivity || showDiagnostics || showQuarantine || showAbout
 
     Column(
         modifier
@@ -409,7 +417,7 @@ fun SettingsScreen(
                 .testTag("settings_search_input"),
         )
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("settings_list"),
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -689,6 +697,40 @@ fun SettingsScreen(
                         switchModifier = Modifier.testTag("settings_app_lock_hide_recents"),
                     ) { v -> onChange { it.copy(lockHideRecents = v) } }
                 }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(12.dp)
+                        .testTag("settings_privacy_dashboard"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.privacy_dashboard_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        if (s.appLockEnabled) stringResource(R.string.privacy_dashboard_app_lock_on)
+                        else stringResource(R.string.privacy_dashboard_app_lock_off),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (s.appLockEnabled) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        if (s.stripLocationOnShare) stringResource(R.string.privacy_dashboard_exif_on)
+                        else stringResource(R.string.privacy_dashboard_exif_off),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (s.stripLocationOnShare) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        stringResource(R.string.privacy_dashboard_ocr_indexed, ocrCount) +
+                            " · " +
+                            stringResource(R.string.privacy_dashboard_quarantine_count, quarantineItems.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
                     stringResource(R.string.settings_hidden_folders_note),
                     style = MaterialTheme.typography.labelMedium,
@@ -701,6 +743,10 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onOpenStorage, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Storage breakdown & large files") }
+                TextButton(
+                    onClick = onBackupMediaToFolder,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_media_backup_button"),
+                ) { Text(stringResource(R.string.settings_media_backup_button)) }
                 TextButton(
                     onClick = onExportMetadataBackup,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_export_backup"),
@@ -730,6 +776,17 @@ fun SettingsScreen(
         }
         }
 
+        if (showConnections) {
+            item {
+                Section(stringResource(R.string.connections_title)) {
+                    ConnectionsSummaryCard(
+                        snapshot = simSnapshot,
+                        onOpenDetails = onOpenConnections,
+                    )
+                }
+            }
+        }
+
         if (showActivity) {
             item {
                 Section(stringResource(R.string.settings_activity_title)) {
@@ -741,7 +798,7 @@ fun SettingsScreen(
                         )
                     } else {
                         val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-                        recentOperations.take(10).forEach { op ->
+                        recentOperations.take(5).forEach { op ->
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -774,10 +831,16 @@ fun SettingsScreen(
                                 ) { Text(stringResource(R.string.action_dismiss)) }
                             }
                         }
-                        TextButton(
-                            onClick = onClearOperations,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_clear_activity"),
-                        ) { Text(stringResource(R.string.settings_activity_clear)) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = onOpenOperations,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_view_all_operations"),
+                            ) { Text(stringResource(R.string.operations_view_all, recentOperations.size)) }
+                            TextButton(
+                                onClick = onClearOperations,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_clear_activity"),
+                            ) { Text(stringResource(R.string.settings_activity_clear)) }
+                        }
                     }
                 }
             }

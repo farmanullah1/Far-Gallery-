@@ -88,6 +88,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -109,6 +110,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.Access
 import com.example.R
 import com.example.core.common.LocalDiagnostics
@@ -925,6 +927,14 @@ private fun MediaTile(
     val haptic = LocalHapticFeedback.current
     val hapticsOn = LocalHapticsEnabled.current
     val scale by animateFloatAsState(if (selected) 0.92f else 1f, FarMotion.spatial(reduced), label = "tileScale")
+    val ctx = LocalContext.current
+    val thumbReq = remember(item.uri) {
+        ImageRequest.Builder(ctx)
+            .data(item.uri)
+            .size(320)
+            .crossfade(false)
+            .build()
+    }
     Box(
         modifier
             .aspectRatio(1f)
@@ -948,7 +958,7 @@ private fun MediaTile(
             },
     ) {
         SubcomposeAsyncImage(
-            model = item.uri,
+            model = thumbReq,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -960,7 +970,25 @@ private fun MediaTile(
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.BrokenImage, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.BrokenImage,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.media_tile_unsupported),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             },
         )

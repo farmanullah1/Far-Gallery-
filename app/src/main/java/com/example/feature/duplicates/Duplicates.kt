@@ -1,6 +1,7 @@
 package com.example.feature.duplicates
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -54,6 +55,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.common.FarResult
 import com.example.core.common.farCatching
+import com.example.core.database.AssetAvailability
+import com.example.core.database.FarDatabase
+import com.example.core.database.MediaAssetEntity
 import com.example.core.media.MediaRow
 import com.example.core.storage.Checksums
 import com.example.ui.components.FarFilterPill
@@ -105,19 +109,69 @@ sealed interface BlurScan {
     data class Done(val blurry: List<BlurCandidate>) : BlurScan
 }
 
-/** Exact duplicates: group by size (cheap), then stream SHA-256 only for same-size candidates. Cancellable; unreadable files skipped. */
-class DuplicateFinder(private val resolver: ContentResolver) {
+/**
+ * Exact duplicates: group by size (cheap), then stream SHA-256 only for same-size candidates.
+ * Uses [MediaAssetEntity.sha256] when cached and invalidates automatically if size or modified timestamp changed.
+ */
+class DuplicateFinder(
+    private val resolver: ContentResolver,
+    private val db: FarDatabase? = null,
+) {
     fun scan(all: List<MediaRow>, favorites: Set<Long>, inAlbums: Set<Long>): Flow<DupScan> = flow {
         val candidates = all.groupBy { it.sizeBytes }.filter { it.key > 0 && it.value.size > 1 }.values.flatten()
+        val dao = db?.mediaAssets()
+        val cachedById = if (dao != null && candidates.isNotEmpty()) {
+            runCatching { dao.withSha256().associateBy { it.mediaStoreId } }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
         val byHash = HashMap<String, MutableList<MediaRow>>()
+        val toPersist = ArrayList<MediaAssetEntity>()
+        val now = System.currentTimeMillis()
         candidates.forEachIndexed { i, row ->
             currentCoroutineContext().ensureActive()
             emit(DupScan.Progress(i, candidates.size))
-            val h = (farCatching {
+            val modSec = if (row.dateModifiedSec > 0L) row.dateModifiedSec else row.takenMs / 1000L
+            val cached = cachedById[row.id]
+            val cachedHash = cached?.takeIf {
+                it.sha256 != null &&
+                    it.sizeBytes == row.sizeBytes &&
+                    (it.dateModifiedSec == modSec || modSec == 0L)
+            }?.sha256
+            val h = cachedHash ?: ((farCatching {
                 val input = resolver.openInputStream(row.uri) ?: throw java.io.IOException("openInputStream returned null")
                 input.use(Checksums::sha256)
-            } as? FarResult.Ok)?.value ?: return@forEachIndexed
+            } as? FarResult.Ok)?.value?.also { computed ->
+                if (dao != null) {
+                    toPersist += MediaAssetEntity(
+                        mediaStoreId = row.id,
+                        contentUri = row.uri.toString(),
+                        displayName = row.name,
+                        relativePath = row.relativePath.orEmpty(),
+                        mimeType = row.mime,
+                        sizeBytes = row.sizeBytes,
+                        width = row.width,
+                        height = row.height,
+                        durationMs = row.durationMs,
+                        sha256 = computed,
+                        capturedByFar = false,
+                        isTrashed = false,
+                        dateTakenMs = row.takenMs,
+                        dateModifiedSec = modSec,
+                        lastSeenAt = now,
+                        availability = AssetAvailability.PRESENT,
+                    )
+                }
+            } ?: return@forEachIndexed)
             byHash.getOrPut(h) { ArrayList() } += row
+        }
+        if (dao != null && toPersist.isNotEmpty()) {
+            runCatching {
+                val farIds = dao.allIdsWithCapturedByFar().toHashSet()
+                toPersist.chunked(200).forEach { chunk ->
+                    dao.upsertAll(chunk.map { it.copy(capturedByFar = it.mediaStoreId in farIds) })
+                }
+            }
         }
         emit(
             DupScan.Done(
@@ -177,6 +231,38 @@ object BurstDetector {
             flushRun()
         }
         return out.sortedByDescending { g -> g.items.maxOfOrNull { it.row.takenMs } ?: 0L }
+    }
+}
+
+/** Lightweight persistent cache for Laplacian blur scores invalidated on file size or modified time change. */
+object BlurScoreCache {
+    private const val PREFS = "far_blur_scores"
+    private const val ALGORITHM_VERSION = 1
+    private const val MAX_ENTRIES = 5_000
+
+    fun get(ctx: Context, mediaId: Long, sizeBytes: Long, modifiedSec: Long): Double? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(mediaId.toString(), null) ?: return null
+        val parts = raw.split(':')
+        if (parts.size != 4) return null
+        val ver = parts[0].toIntOrNull() ?: return null
+        val sz = parts[1].toLongOrNull() ?: return null
+        val mod = parts[2].toLongOrNull() ?: return null
+        val score = parts[3].toDoubleOrNull() ?: return null
+        return if (ver == ALGORITHM_VERSION && sz == sizeBytes && mod == modifiedSec) score else null
+    }
+
+    fun put(ctx: Context, mediaId: Long, sizeBytes: Long, modifiedSec: Long, score: Double) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        if (prefs.all.size >= MAX_ENTRIES) {
+            val trimKeys = prefs.all.keys.take(MAX_ENTRIES / 5)
+            trimKeys.forEach { editor.remove(it) }
+        }
+        editor.putString(mediaId.toString(), "$ALGORITHM_VERSION:$sizeBytes:$modifiedSec:$score").apply()
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 }
 
@@ -251,13 +337,16 @@ object BlurDetector {
         favorites: Set<Long>,
         inAlbums: Set<Long>,
         threshold: Double = DEFAULT_BLUR_THRESHOLD,
+        ctx: Context? = null,
     ): Flow<BlurScan> = flow {
         val photos = rows.filter { !it.isVideo }
         val blurry = ArrayList<BlurCandidate>()
         photos.forEachIndexed { index, row ->
             currentCoroutineContext().ensureActive()
             emit(BlurScan.Progress(index, photos.size))
-            val score = (farCatching {
+            val modSec = if (row.dateModifiedSec > 0L) row.dateModifiedSec else row.takenMs / 1000L
+            val cachedScore = ctx?.let { BlurScoreCache.get(it, row.id, row.sizeBytes, modSec) }
+            val score = cachedScore ?: ((farCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 resolver.openInputStream(row.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
                 val sample = com.example.core.common.FarImageSampling.calculateInSampleSize(
@@ -277,7 +366,11 @@ object BlurDetector {
                 } finally {
                     bmp.recycle()
                 }
-            } as? FarResult.Ok)?.value ?: return@forEachIndexed
+            } as? FarResult.Ok)?.value?.also { computed ->
+                if (ctx != null) {
+                    BlurScoreCache.put(ctx, row.id, row.sizeBytes, modSec, computed)
+                }
+            } ?: return@forEachIndexed)
 
             if (score < threshold) {
                 val res = if (row.width > 0 && row.height > 0) "${row.width}×${row.height}" else "Photo"

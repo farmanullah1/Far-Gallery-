@@ -31,13 +31,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -81,6 +84,7 @@ import com.example.core.common.farCatching
 import com.example.core.media.HistogramData
 import com.example.core.media.HistogramEngine
 import com.example.core.media.HistogramOverlay
+import com.example.core.media.MediaScanner
 import com.example.ui.components.FarFilterPill
 import com.example.ui.feedback.ErrorAction
 import com.example.ui.feedback.ErrorCard
@@ -445,6 +449,7 @@ object EditorEngine {
                     }
                 }
                 r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                MediaScanner.notifyMediaChanged()
             } catch (e: Exception) {
                 r.delete(out, null, null)
                 throw e
@@ -536,6 +541,7 @@ object EditorEngine {
                     }
                 }
                 r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                MediaScanner.notifyMediaChanged()
             } catch (e: Exception) {
                 r.delete(out, null, null)
                 throw e
@@ -597,8 +603,10 @@ fun EditorScreen(
     var presetThumbs by remember(source) { mutableStateOf<Map<FilterPreset, ImageBitmap>>(emptyMap()) }
     val haptic = LocalHapticFeedback.current
     val hapticsOn = LocalHapticsEnabled.current
+    val baseline = remember(initialState) { initialState ?: EditState() }
     val s = history.current
-    val dirty = s != EditState()
+    val dirty = s != baseline
+    val hasEdits = s != EditState()
 
     LaunchedEffect(source) {
         if (source != null) {
@@ -625,7 +633,8 @@ fun EditorScreen(
     }
     BackHandler(onBack = requestExit)
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
+        val sheetMaxHeight = (maxHeight * 0.58f).coerceAtLeast(220.dp)
         when {
             loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             errorText != null -> ErrorCard(
@@ -730,7 +739,7 @@ fun EditorScreen(
                     }
                     if (comparing) {
                         Text(
-                            "ORIGINAL",
+                            stringResource(R.string.editor_original_badge),
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier
@@ -791,14 +800,15 @@ fun EditorScreen(
 
             if (initialState != null && s == initialState) {
                 Text(
-                    "Saved recipe restored",
+                    stringResource(R.string.editor_recipe_restored),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
                         .glass(glass, RoundedCornerShape(14.dp), GlassKind.Chip)
                         .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("editor_recipe_restored_badge"),
                 )
             }
 
@@ -821,11 +831,18 @@ fun EditorScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
+                    .heightIn(max = sheetMaxHeight)
                     .glass(glass, RoundedCornerShape(28.dp), GlassKind.Sheet)
                     .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(28.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                 when (tab) {
                     EditTab.Adjust -> {
                         AdjustSlider(stringResource(R.string.editor_brightness), s.brightness) {
@@ -985,12 +1002,13 @@ fun EditorScreen(
                         }
                     }
                 }
+                }
                 LazyRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (dirty && onCopyRecipe != null) {
+                    if (hasEdits && onCopyRecipe != null) {
                         item(key = "copy_recipe") {
                             FarFilterPill(
                                 label = stringResource(R.string.editor_copy_edits),
@@ -1000,7 +1018,7 @@ fun EditorScreen(
                             )
                         }
                     }
-                    if (dirty && !saving && onSaveSplit != null) {
+                    if (hasEdits && !saving && onSaveSplit != null) {
                         item(key = "save_split") {
                             FarFilterPill(
                                 label = stringResource(R.string.editor_save_split),
@@ -1057,13 +1075,13 @@ fun EditorScreen(
                             )
                         }
                     }
-                    if (dirty) {
+                    if (hasEdits) {
                         TextButton(
                             onClick = {
                                 if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 history.reset()
                             },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_reset_button"),
                         ) { Text(stringResource(R.string.editor_reset), color = MaterialTheme.colorScheme.error) }
                     }
                 }

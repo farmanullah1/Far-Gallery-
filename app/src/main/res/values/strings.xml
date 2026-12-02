@@ -595,4 +595,101 @@
     <string name="settings_disk_cache_limit">Thumbnail disk cache limit</string>
     <string name="settings_disk_cache_value">%1$d MB</string>
     <string name="settings_debug_fixtures_button">Open scale &amp; fault fixtures (Debug)</string>
+
+    <!-- Phase 2: Search Orientation, Editable Query Chips, Editor & Tile Polish -->
+    <string name="search_orientation_label">Orientation</string>
+    <string name="orientation_any">Any</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="orientation_square">Square</string>
+    <string name="search_filter_edited">Edited</string>
+    <string name="search_filter_camera">Camera</string>
+    <string name="editor_recipe_restored">Saved recipe restored</string>
+    <string name="editor_original_badge">ORIGINAL</string>
+    <string name="editor_reset_original">Reset to original</string>
+    <string name="media_tile_unsupported">Unsupported</string>
+
+    <!-- Phase 3: File Manager Locations, Bulk Rename & Previewer Upgrades -->
+    <string name="files_grant_unavailable_hint">Folder unavailable or access revoked</string>
+    <string name="files_grant_regrant">Re-grant</string>
+    <string name="files_grant_remove">Remove</string>
+    <string name="files_grant_removed">Folder removed from Locations</string>
+    <string name="files_same_folder_move">Selected items are already in this folder.</string>
+    <string name="files_bulk_rename_title">Bulk rename (%1$d item(s))</string>
+    <string name="files_bulk_rename_prefix_mode">Prefix + number</string>
+    <string name="files_bulk_rename_replace_mode">Find &amp; replace</string>
+    <string name="files_bulk_rename_prefix_label">Name prefix</string>
+    <string name="files_bulk_rename_find_label">Find in name</string>
+    <string name="files_bulk_rename_replace_label">Replace with</string>
+    <string name="files_bulk_rename_preview">Preview:</string>
+    <string name="files_bulk_rename_conflict">Conflicts with an existing file</string>
+    <string name="files_bulk_renaming">Renaming files</string>
+    <string name="files_bulk_rename_none">No valid renames to apply.</string>
+    <string name="files_bulk_rename_done">Renamed %1$d item(s)</string>
+    <string name="files_bulk_rename_partial">Renamed %1$d item(s), %2$d failed</string>
+    <string name="files_preview_truncated">Showing first 256 KB — editing disabled to prevent truncating the file</string>
+    <string name="files_hex_offset_range">Offset 0x%1$X · %2$d bytes</string>
+    <string name="files_hex_prev">Prev 4 KB</string>
+    <string name="files_hex_next">Next 4 KB</string>
+    <string name="files_zip_preview_truncated">Showing first 500 entries</string>
+    <string name="files_pdf_zoom_2x">2× Zoom</string>
+    <string name="files_pdf_zoom_fit">Fit</string>
+
+    <!-- Phase 4: Camera Video Quality, Audio Toggle & Multi-Page Scan-to-PDF -->
+    <string name="camera_mic_on">Mic on</string>
+    <string name="camera_scan_stack">Pages (%1$d)</string>
+    <string name="camera_scan_retake_badge">Retaking page %1$d</string>
+    <string name="camera_scan_sheet_title">Scan pages (%1$d)</string>
+    <string name="camera_scan_page_label">Page %1$d</string>
+    <string name="camera_scan_retake_action">Retake</string>
+    <string name="camera_scan_export_pdf">Save PDF (%1$d)</string>
+    <string name="camera_scan_clear">Clear</string>
+    <string name="camera_qr_http_warning">Unencrypted link (http://) — verify before opening</string>
+    <string name="camera_move_page_up">Move page up</string>
+    <string name="camera_move_page_down">Move page down</string>
+
+    <!-- Phase 5: Connections (SIM Service), Operations Queue, Privacy Dashboard & Media Backup -->
+    <string name="connections_title">Connections</string>
+    <string name="connections_sim_service_title">SIM Service (Vault-Secure-App)</string>
+    <string name="connections_status_not_configured">Not configured</string>
+    <string name="connections_status_not_installed">Not installed</string>
+    <string name="connections_status_unsupported">Unsupported</string>
+    <string name="connections_status_ready">Ready</string>
+    <string name="connections_status_connected">Connected</string>
+    <string name="connections_status_auth_required">Verification needed</string>
+    <string name="connections_status_unavailable">Unavailable</string>
+    <string name="connections_status_error">Connection error</string>
+    <string name="connections_not_configured_body">No companion contract is configured in this build. Core gallery, camera, and file features work 100% offline without SIM Service.</string>
+    <string name="connections_open_action">Connection details</string>
+    <string name="connections_contract_title">Integration contract</string>
+    <string name="connections_contract_missing">Contract unspecified — no companion package IDs, intents, or endpoints are enabled in this build.</string>
+    <string name="connections_contract_version">Protocol %1$s</string>
+    <string name="connections_security_title">Security &amp; offline guarantees</string>
+    <string name="connections_security_consent">User confirmation required before any protected handoff</string>
+    <string name="connections_security_offline">Strict offline policy enforced (no internet permission)</string>
+    <string name="connections_security_privacy">No SIM identifiers, secrets, or personal file names are logged</string>
+    <string name="connections_refresh">Refresh status</string>
+    <string name="operations_title">Operations</string>
+    <string name="operations_filter_all">All</string>
+    <string name="operations_filter_active">Active</string>
+    <string name="operations_filter_attention">Needs attention</string>
+    <string name="operations_filter_completed">Completed</string>
+    <string name="operations_empty_title">No operations to show</string>
+    <string name="operations_empty_body">File transfers, media backups, PDF exports, and batch edits appear here.</string>
+    <string name="operations_ocr_running">On-device OCR indexing (%1$d%%)</string>
+    <string name="operations_details_retry">Details &amp; retry</string>
+    <string name="operations_cancel_transfer">Cancel</string>
+    <string name="operations_view_all">View all operations (%1$d)</string>
+    <string name="privacy_dashboard_title">Privacy summary</string>
+    <string name="privacy_dashboard_app_lock_on">App Lock: On</string>
+    <string name="privacy_dashboard_app_lock_off">App Lock: Off</string>
+    <string name="privacy_dashboard_exif_on">EXIF GPS strip: On</string>
+    <string name="privacy_dashboard_exif_off">EXIF GPS strip: Off</string>
+    <string name="privacy_dashboard_ocr_indexed">OCR indexed: %1$d items</string>
+    <string name="privacy_dashboard_quarantine_count">Quarantined: %1$d items</string>
+    <string name="settings_media_backup_button">Backup library media to folder</string>
+    <string name="media_backup_running">Backing up media originals</string>
+    <string name="media_backup_empty">No accessible photos or videos to back up.</string>
+    <string name="media_backup_done">Backed up %1$d item(s) with SHA-256 verification</string>
+    <string name="media_backup_partial">Backed up %1$d item(s), %2$d failed</string>
 </resources>

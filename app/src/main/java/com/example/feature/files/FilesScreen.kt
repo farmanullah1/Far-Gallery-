@@ -88,6 +88,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.components.FarFilterDrawer
 import com.example.ui.components.FarFilterPill
@@ -131,6 +132,7 @@ data class Place(
     val available: Boolean = true,
     val isGrant: Boolean = false,
     val isExposedToPicker: Boolean = false,
+    val subtitle: String? = null,
 )
 
 enum class SortColumn { Name, Size, Type, Modified }
@@ -177,6 +179,8 @@ interface FilesActions {
     fun togglePinCurrent() {}
     fun refresh() {}
     fun toggleExposeGrant(placeId: String) {}
+    fun regrantFolder(placeId: String) {}
+    fun removeGrant(placeId: String) {}
 }
 
 /** Phone = Apple Files (Locations + push navigation). >= 840dp = Ubuntu Files (sidebar + path bar + columns). */
@@ -221,7 +225,9 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                 items(state.places, key = { it.id }) { p ->
                     PlaceRow(
                         p = p,
-                        onToggleExpose = if (p.isGrant) { { a.toggleExposeGrant(p.id) } } else null,
+                        onToggleExpose = if (p.isGrant && p.available) { { a.toggleExposeGrant(p.id) } } else null,
+                        onRegrant = if (p.isGrant && !p.available) { { a.regrantFolder(p.id) } } else null,
+                        onRemove = if (p.isGrant) { { a.removeGrant(p.id) } } else null,
                         onClick = { a.openPlace(p.id) },
                     )
                 }
@@ -339,6 +345,17 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                             Icon(Icons.Filled.CreateNewFolder, stringResource(R.string.files_new_folder), tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
+                }
+
+                if (state.crumbs.size > 1) {
+                    PathBar(
+                        crumbs = state.crumbs,
+                        onCrumb = a::navigateToCrumb,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = FarSpacing.screenPadding, vertical = 2.dp)
+                            .testTag("files_phone_pathbar"),
+                    )
                 }
 
                 // 1-row quick filter & layout pills + collapsible FarFilterDrawer
@@ -478,6 +495,12 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                     TextButton(onClick = { a.batchAction("move") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                         Text(stringResource(R.string.action_move))
                     }
+                    TextButton(
+                        onClick = { a.batchAction("rename") },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("files_batch_rename"),
+                    ) {
+                        Text(stringResource(R.string.action_rename))
+                    }
                     TextButton(onClick = { a.batchAction("zip") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                         Text("ZIP")
                     }
@@ -597,7 +620,49 @@ private fun DesktopLayout(state: FilesUiState, a: FilesActions, glass: FarGlassS
                     primary = ErrorAction("Add folder…", true) { a.openPlace("add") },
                 )
             } else {
-                EntriesPane(state, a, Modifier.weight(1f).glassSource(glass), showColumns = true)
+                val semantic = LocalSemanticColors.current
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    EntriesPane(state, a, Modifier.fillMaxSize().glassSource(glass), showColumns = true)
+                    if (state.selection.isNotEmpty() && state.selectedPlaceId != "starred") {
+                        Row(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
+                                .glass(glass, RoundedCornerShape(26.dp), GlassKind.Bar)
+                                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(26.dp))
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = a::clearSelection, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Filled.Close, stringResource(R.string.cd_close))
+                            }
+                            TextButton(onClick = a::selectAll, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(stringResource(R.string.batch_all))
+                            }
+                            TextButton(onClick = { a.batchAction("share") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(stringResource(R.string.action_share))
+                            }
+                            TextButton(onClick = { a.batchAction("copy") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(stringResource(R.string.action_copy))
+                            }
+                            TextButton(onClick = { a.batchAction("move") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(stringResource(R.string.action_move))
+                            }
+                            TextButton(onClick = { a.batchAction("rename") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(stringResource(R.string.action_rename))
+                            }
+                            TextButton(onClick = { a.batchAction("zip") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text("ZIP")
+                            }
+                            TextButton(onClick = { a.batchAction("delete") }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -608,7 +673,8 @@ private fun PathBar(crumbs: List<String>, onCrumb: (Int) -> Unit, modifier: Modi
     Row(
         modifier
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         crumbs.forEachIndexed { i, c ->
@@ -855,8 +921,16 @@ private fun FileIcon(e: FileEntry, size: androidx.compose.ui.unit.Dp = 28.dp) {
     val isThumbMedia = !e.isDirectory && e.contentUri != null &&
         (e.mime?.startsWith("image/") == true || e.mime?.startsWith("video/") == true)
     if (isThumbMedia) {
+        val ctx = LocalContext.current
+        val req = remember(e.contentUri) {
+            ImageRequest.Builder(ctx)
+                .data(e.contentUri)
+                .size(160)
+                .crossfade(false)
+                .build()
+        }
         AsyncImage(
-            model = e.contentUri,
+            model = req,
             contentDescription = e.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(size).clip(RoundedCornerShape(8.dp)),
@@ -874,7 +948,13 @@ private fun FileIcon(e: FileEntry, size: androidx.compose.ui.unit.Dp = 28.dp) {
 }
 
 @Composable
-private fun PlaceRow(p: Place, onToggleExpose: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun PlaceRow(
+    p: Place,
+    onToggleExpose: (() -> Unit)? = null,
+    onRegrant: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val semantic = LocalSemanticColors.current
     Row(
         Modifier
@@ -887,7 +967,7 @@ private fun PlaceRow(p: Place, onToggleExpose: (() -> Unit)? = null, onClick: ()
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("place_${p.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(p.icon, null, Modifier.size(28.dp), tint = if (p.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {
@@ -896,7 +976,14 @@ private fun PlaceRow(p: Place, onToggleExpose: (() -> Unit)? = null, onClick: ()
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            if (p.isGrant && p.isExposedToPicker) {
+            p.subtitle?.let { sub ->
+                Text(
+                    sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (p.isGrant && p.isExposedToPicker && p.available) {
                 Text(
                     stringResource(R.string.files_exposed_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -904,6 +991,14 @@ private fun PlaceRow(p: Place, onToggleExpose: (() -> Unit)? = null, onClick: ()
                 )
             }
             p.usedFraction?.let { LinearProgressIndicator(progress = { it }, Modifier.fillMaxWidth().padding(top = 6.dp)) }
+        }
+        if (onRegrant != null) {
+            TextButton(
+                onClick = onRegrant,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("place_regrant_${p.id}"),
+            ) {
+                Text(stringResource(R.string.files_grant_regrant))
+            }
         }
         if (onToggleExpose != null) {
             FarFilterPill(
@@ -913,7 +1008,28 @@ private fun PlaceRow(p: Place, onToggleExpose: (() -> Unit)? = null, onClick: ()
                 modifier = Modifier.testTag("place_expose_${p.id}"),
             )
         }
-        Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onRemove != null && !p.available) {
+            TextButton(
+                onClick = onRemove,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("place_remove_${p.id}"),
+            ) {
+                Text(stringResource(R.string.files_grant_remove), color = MaterialTheme.colorScheme.error)
+            }
+        } else if (onRemove != null) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(48.dp).testTag("place_remove_${p.id}"),
+            ) {
+                Icon(
+                    Icons.Filled.Close,
+                    stringResource(R.string.files_grant_remove),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

@@ -9,6 +9,7 @@ import com.example.core.media.MediaDataSource
 import com.example.core.media.MediaFilter
 import com.example.core.media.MediaKind
 import com.example.core.media.MediaLibraryStats
+import com.example.core.media.MediaOrientation
 import com.example.core.media.MediaRow
 import com.example.core.media.SortKey
 import kotlinx.coroutines.delay
@@ -176,6 +177,16 @@ object LargeLibraryFixtures {
             filter.nameQuery?.takeIf { it.isNotBlank() }?.let { q ->
                 if (!itemName(index).contains(q.trim(), ignoreCase = true)) return false
             }
+            filter.orientation?.let { ori ->
+                val w = width[index]
+                val h = height[index]
+                if (w <= 0 || h <= 0) return false
+                when (ori) {
+                    MediaOrientation.Portrait -> if (h <= w) return false
+                    MediaOrientation.Landscape -> if (w <= h) return false
+                    MediaOrientation.Square -> if (w != h) return false
+                }
+            }
             return true
         }
 
@@ -188,7 +199,8 @@ object LargeLibraryFixtures {
                 filter.minSizeBytes == null &&
                 filter.minDateMs == null &&
                 filter.maxDateMs == null &&
-                filter.onlyIds == null
+                filter.onlyIds == null &&
+                filter.orientation == null
 
         override suspend fun query(
             filter: MediaFilter,

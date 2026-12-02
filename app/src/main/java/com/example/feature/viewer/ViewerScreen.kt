@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.safeParseMediaUri
@@ -418,8 +419,16 @@ fun ViewerScreen(
                                         )
                                         .clickable { scope.launch { pager.animateScrollToPage(idx) } }
                                 ) {
+                                    val thumbCtx = LocalContext.current
+                                    val thumbReq = remember(thumb.uri) {
+                                        ImageRequest.Builder(thumbCtx)
+                                            .data(thumb.uri)
+                                            .size(144)
+                                            .crossfade(false)
+                                            .build()
+                                    }
                                     AsyncImage(
-                                        model = thumb.uri,
+                                        model = thumbReq,
                                         contentDescription = thumb.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),

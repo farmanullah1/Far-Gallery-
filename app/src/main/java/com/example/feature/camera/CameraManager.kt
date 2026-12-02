@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DynamicRange
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -24,6 +25,7 @@ import androidx.camera.core.MeteringPoint
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.CameraController
@@ -114,6 +116,12 @@ class FarCameraManager(private val context: Context) {
         val pm = context.packageManager
         val useFront = controller.cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
         val hw = probeCamera2Details(context, useFront)
+        val videoQualities = runCatching {
+            Recorder.getVideoCapabilities(info)
+                .getSupportedQualities(DynamicRange.SDR)
+                .mapNotNull(::mapQualityToOption)
+                .distinct()
+        }.getOrDefault(emptyList())
         CameraCapabilities(
             lensZoomStops = stops,
             minZoom = min,
@@ -127,6 +135,8 @@ class FarCameraManager(private val context: Context) {
             maxFps = hw.maxFps,
             hasOpticalStabilization = hw.hasOpticalStabilization,
             focalLengthsMm = hw.focalLengthsMm,
+            supportedVideoQualities = videoQualities,
+            supportsAudio = pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE),
         )
     }.getOrNull()
 
@@ -142,6 +152,10 @@ class FarCameraManager(private val context: Context) {
 
     fun setZoom(ratio: Float) {
         controller.setZoomRatio(ratio)
+    }
+
+    fun setVideoQuality(option: VideoQualityOption) {
+        controller.videoCaptureQualitySelector = QualitySelector.from(optionToQuality(option))
     }
 
     fun setFlash(mode: FlashMode) {
@@ -207,7 +221,12 @@ class FarCameraManager(private val context: Context) {
         suspendCancellableCoroutine { c -> takePhoto(prefix) { c.resume(it) } }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(maxBytes: Long?, maxSeconds: Int?, onEvent: (VideoRecordEvent) -> Unit): Result<Unit> = runCatching {
+    fun startRecording(
+        maxBytes: Long?,
+        maxSeconds: Int?,
+        audioMuted: Boolean = false,
+        onEvent: (VideoRecordEvent) -> Unit,
+    ): Result<Unit> = runCatching {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "VID_" + stamp())
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -217,7 +236,8 @@ class FarCameraManager(private val context: Context) {
             .setContentValues(values)
         maxBytes?.let { b.setFileSizeLimit(it) }
         maxSeconds?.let { b.setDurationLimitMillis(it * 1000L) }
-        val audio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val audio = !audioMuted &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         recording = controller.startRecording(b.build(), AudioConfig.create(audio), mainExecutor) { e ->
             if (e is VideoRecordEvent.Finalize) {
                 recording = null
@@ -329,6 +349,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+            if (c != null) {
+                val chosenQuality = reconcileVideoQuality(_state.value.videoQuality, c.supportedVideoQualities)
+                runCatching { manager.setVideoQuality(chosenQuality) }
+                _state.update { it.copy(videoQuality = chosenQuality) }
+            }
             _caps.value = c
         }
     }
@@ -349,6 +374,44 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleGrid() = _state.update { it.copy(gridOn = !it.gridOn) }
     fun toggleLevel() = _state.update { it.copy(levelEnabled = !it.levelEnabled) }
     fun toggleBurst() = _state.update { it.copy(burstMode = !it.burstMode) }
+    fun toggleAudioMute() {
+        if (_state.value.recording) return
+        _state.update { it.copy(audioMuted = !it.audioMuted) }
+    }
+
+    fun setVideoQuality(option: VideoQualityOption) {
+        if (_state.value.recording) return
+        val supported = _caps.value?.supportedVideoQualities.orEmpty()
+        if (supported.isNotEmpty() && option !in supported) return
+        runCatching { manager.setVideoQuality(option) }
+        _state.update { it.copy(videoQuality = option) }
+    }
+
+    fun moveScanPage(index: Int, delta: Int) {
+        _state.update { it.copy(scanPages = moveScanPageList(it.scanPages, index, delta)) }
+    }
+
+    fun removeScanPage(index: Int) {
+        _state.update { s ->
+            val updated = removeScanPageList(s.scanPages, index)
+            val nextRetake = when (val r = s.retakeScanIndex) {
+                null -> null
+                index -> null
+                else -> if (r > index) r - 1 else r
+            }
+            s.copy(scanPages = updated, retakeScanIndex = nextRetake)
+        }
+    }
+
+    fun retakeScanPage(index: Int) {
+        _state.update { s ->
+            if (index !in s.scanPages.indices) s else s.copy(mode = CameraMode.Scan, retakeScanIndex = index)
+        }
+    }
+
+    fun clearScanPages() {
+        _state.update { it.copy(scanPages = emptyList(), retakeScanIndex = null) }
+    }
 
     fun setFocusLock(point: MeteringPoint?, lock: Boolean) {
         if (lock && point != null) {
@@ -445,10 +508,23 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun flip() {
-        runCatching { manager.flip() }
-        _state.update { it.copy(aeAfLocked = false) }
+        if (_state.value.recording || _state.value.burstCount != null) return
+        runCatching {
+            manager.flip()
+            manager.setExposureEv(0f)
+        }
+        _state.update { it.copy(aeAfLocked = false, zoom = 1f, exposureEv = 0f) }
         viewModelScope.launch {
-            manager.capabilities()?.let { _caps.value = it }
+            manager.capabilities()?.let { c ->
+                val boundedZoom = 1f.coerceIn(c.minZoom, c.maxZoom)
+                val chosenQuality = reconcileVideoQuality(_state.value.videoQuality, c.supportedVideoQualities)
+                runCatching {
+                    manager.setZoom(boundedZoom)
+                    manager.setVideoQuality(chosenQuality)
+                }
+                _state.update { it.copy(zoom = boundedZoom, videoQuality = chosenQuality) }
+                _caps.value = c
+            }
         }
     }
 
@@ -493,7 +569,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(burstCount = shot) }
                 val res = manager.takePhotoAwait(prefix = "BURST_")
                 res.onSuccess { uri ->
-                    _state.update { it.copy(lastCaptureUri = uri.toString(), lastCaptureWasScan = false) }
+                    _state.update {
+                        it.copy(
+                            lastCaptureUri = uri.toString(),
+                            lastCaptureWasScan = false,
+                            lastCaptureIsVideo = false,
+                        )
+                    }
                     viewModelScope.launch {
                         MediaScanner.markCapturedByFar(getApplication(), FarDatabase.get(getApplication()), uri)
                     }
@@ -535,7 +617,24 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         val isScan = _state.value.mode == CameraMode.Scan
         manager.takePhotoAwait(prefix = if (isScan) "SCAN_" else "IMG_").fold(
             onSuccess = { uri ->
-                _state.update { it.copy(lastCaptureUri = uri.toString(), lastCaptureWasScan = isScan) }
+                val uriStr = uri.toString()
+                _state.update { s ->
+                    if (isScan) {
+                        s.copy(
+                            lastCaptureUri = uriStr,
+                            lastCaptureWasScan = true,
+                            lastCaptureIsVideo = false,
+                            scanPages = applyScanCapture(s.scanPages, uriStr, s.retakeScanIndex),
+                            retakeScanIndex = null,
+                        )
+                    } else {
+                        s.copy(
+                            lastCaptureUri = uriStr,
+                            lastCaptureWasScan = false,
+                            lastCaptureIsVideo = false,
+                        )
+                    }
+                }
                 viewModelScope.launch {
                     MediaScanner.markCapturedByFar(getApplication(), FarDatabase.get(getApplication()), uri)
                 }
@@ -564,7 +663,11 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        val started = manager.startRecording(captureRequest?.maxBytes, captureRequest?.maxDurationSec) { e ->
+        val started = manager.startRecording(
+            maxBytes = captureRequest?.maxBytes,
+            maxSeconds = captureRequest?.maxDurationSec,
+            audioMuted = _state.value.audioMuted,
+        ) { e ->
             when (e) {
                 is VideoRecordEvent.Start -> {
                     _state.update { it.copy(recording = true, recordingSeconds = 0) }
@@ -599,7 +702,13 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     } else {
                         val uri = e.outputResults.outputUri
-                        _state.update { it.copy(lastCaptureUri = uri.toString(), lastCaptureWasScan = false) }
+                        _state.update {
+                            it.copy(
+                                lastCaptureUri = uri.toString(),
+                                lastCaptureWasScan = false,
+                                lastCaptureIsVideo = true,
+                            )
+                        }
                         viewModelScope.launch {
                             MediaScanner.markCapturedByFar(getApplication(), FarDatabase.get(getApplication()), uri)
                         }
@@ -788,4 +897,50 @@ internal fun probeCamera2Details(context: Context, useFrontCamera: Boolean): Cam
         focalLengthsMm = focalLengths,
     )
 }.getOrDefault(Camera2HardwareDetails())
+
+internal fun mapQualityToOption(quality: Quality): VideoQualityOption? = when (quality) {
+    Quality.UHD -> VideoQualityOption.UHD
+    Quality.FHD -> VideoQualityOption.FHD
+    Quality.HD -> VideoQualityOption.HD
+    Quality.SD -> VideoQualityOption.SD
+    else -> null
+}
+
+internal fun optionToQuality(option: VideoQualityOption): Quality = when (option) {
+    VideoQualityOption.UHD -> Quality.UHD
+    VideoQualityOption.FHD -> Quality.FHD
+    VideoQualityOption.HD -> Quality.HD
+    VideoQualityOption.SD -> Quality.SD
+}
+
+internal fun reconcileVideoQuality(
+    current: VideoQualityOption,
+    supported: List<VideoQualityOption>,
+): VideoQualityOption {
+    if (supported.isEmpty()) return current
+    if (current in supported) return current
+    return supported.firstOrNull { it == VideoQualityOption.FHD } ?: supported.first()
+}
+
+internal fun applyScanCapture(pages: List<String>, uri: String, retakeIndex: Int?): List<String> {
+    if (retakeIndex != null && retakeIndex in pages.indices) {
+        return pages.toMutableList().apply { set(retakeIndex, uri) }
+    }
+    return pages + uri
+}
+
+internal fun moveScanPageList(pages: List<String>, index: Int, delta: Int): List<String> {
+    val target = index + delta
+    if (index !in pages.indices || target !in pages.indices || delta == 0) return pages
+    return pages.toMutableList().apply {
+        val item = removeAt(index)
+        add(target, item)
+    }
+}
+
+internal fun removeScanPageList(pages: List<String>, index: Int): List<String> {
+    if (index !in pages.indices) return pages
+    return pages.toMutableList().apply { removeAt(index) }
+}
+
 

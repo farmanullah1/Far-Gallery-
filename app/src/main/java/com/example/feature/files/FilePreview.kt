@@ -5,11 +5,14 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.text.format.Formatter
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -44,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -63,6 +68,7 @@ import com.example.core.common.FarResult
 import com.example.core.common.farCatching
 import com.example.core.storage.DocumentOps
 import com.example.core.storage.ZipInspection
+import com.example.ui.components.FarFilterPill
 import com.example.ui.feedback.ErrorCard
 import com.example.ui.feedback.ErrorInfo
 import com.example.ui.theme.FarSpacing
@@ -73,6 +79,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 
 data class IndexedTextLine(
@@ -118,7 +125,60 @@ internal fun detectBinarySignature(header: ByteArray): String {
     }
 }
 
-internal fun formatHexDump(bytes: ByteArray, bytesPerRow: Int = 8): List<HexDumpRow> {
+internal data class TextLoadResult(
+    val text: String,
+    val truncated: Boolean,
+)
+
+internal class HexPageResult(
+    val bytes: ByteArray,
+    val hasMore: Boolean,
+)
+
+private fun readAtMostBytes(stream: InputStream, limit: Int): ByteArray {
+    if (limit <= 0) return ByteArray(0)
+    val out = java.io.ByteArrayOutputStream(minOf(limit, 8192))
+    val buf = ByteArray(8192)
+    var remaining = limit
+    while (remaining > 0) {
+        val n = stream.read(buf, 0, minOf(buf.size, remaining))
+        if (n < 0) break
+        out.write(buf, 0, n)
+        remaining -= n
+    }
+    return out.toByteArray()
+}
+
+internal fun readTextPreviewBounded(stream: InputStream, maxBytes: Int = 256 * 1024): TextLoadResult {
+    val raw = readAtMostBytes(stream, maxBytes + 1)
+    val truncated = raw.size > maxBytes
+    val len = if (truncated) maxBytes else raw.size
+    return TextLoadResult(
+        text = String(raw, 0, len, Charsets.UTF_8),
+        truncated = truncated,
+    )
+}
+
+internal fun readBytePage(stream: InputStream, offsetBytes: Int, pageSize: Int = 4096): HexPageResult {
+    var remainingToSkip = offsetBytes.coerceAtLeast(0).toLong()
+    val scratch = ByteArray(4096)
+    while (remainingToSkip > 0L) {
+        val skipped = stream.skip(remainingToSkip)
+        if (skipped > 0L) {
+            remainingToSkip -= skipped
+        } else {
+            val read = stream.read(scratch, 0, minOf(scratch.size.toLong(), remainingToSkip).toInt())
+            if (read <= 0) break
+            remainingToSkip -= read
+        }
+    }
+    val raw = readAtMostBytes(stream, pageSize + 1)
+    val hasMore = raw.size > pageSize
+    val slice = if (hasMore) raw.copyOf(pageSize) else raw
+    return HexPageResult(bytes = slice, hasMore = hasMore)
+}
+
+internal fun formatHexDump(bytes: ByteArray, bytesPerRow: Int = 8, startOffset: Int = 0): List<HexDumpRow> {
     if (bytes.isEmpty() || bytesPerRow <= 0) return emptyList()
     val rows = ArrayList<HexDumpRow>((bytes.size + bytesPerRow - 1) / bytesPerRow)
     var offset = 0
@@ -137,7 +197,7 @@ internal fun formatHexDump(bytes: ByteArray, bytesPerRow: Int = 8): List<HexDump
         }
         rows.add(
             HexDumpRow(
-                offsetHex = String.format(Locale.US, "%06X", offset),
+                offsetHex = String.format(Locale.US, "%06X", startOffset + offset),
                 hexBytes = hexBuilder.toString().trimEnd(),
                 ascii = asciiBuilder.toString(),
             )
@@ -162,7 +222,23 @@ internal fun filterTextLines(lines: List<String>, query: String): List<IndexedTe
 private val TEXT_EXTENSIONS = setOf(
     "txt", "md", "markdown", "json", "xml", "csv", "tsv", "log",
     "kt", "kts", "java", "py", "js", "ts", "html", "css", "yaml", "yml", "ini", "toml", "sh", "sql",
+    "gradle", "properties", "cpp", "c", "h", "hpp", "rs", "go", "swift", "rb", "php", "bat", "ps1",
+    "env", "conf", "cfg", "diff", "patch", "svg",
 )
+
+private val TEXT_MIMES = setOf(
+    "application/json",
+    "application/xml",
+    "application/javascript",
+    "application/x-sh",
+    "application/yaml",
+    "application/toml",
+)
+
+internal fun isTextLikeFile(mime: String, name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+    return mime.startsWith("text/") || mime in TEXT_MIMES || ext in TEXT_EXTENSIONS
+}
 
 /** In-app previews for files opened from the Files tab. Anything else uses a safe read-only hex inspector + "Open with". */
 @Composable
@@ -177,9 +253,7 @@ fun FilePreview(
     val isZip = mime == "application/zip" ||
         mime == "application/x-zip-compressed" ||
         ext == "zip"
-    val isText = mime.startsWith("text/") ||
-        mime in setOf("application/json", "application/xml", "application/javascript") ||
-        ext in TEXT_EXTENSIONS
+    val isText = isTextLikeFile(mime, name)
     when {
         mime == "application/pdf" || ext == "pdf" -> PdfPreview(uri, modifier)
         isZip -> ZipPreview(uri, onExtract, modifier)
@@ -239,6 +313,14 @@ private fun ZipPreview(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    if (z.truncated) {
+                        Text(
+                            stringResource(R.string.files_zip_preview_truncated),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = semantic.warning,
+                            modifier = Modifier.testTag("zip_preview_truncated_notice"),
+                        )
                     }
                     if (z.hasUnsafeEntries) {
                         Row(
@@ -311,7 +393,7 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val semantic = LocalSemanticColors.current
-    var text by remember(uri) { mutableStateOf<FarResult<String>?>(null) }
+    var loaded by remember(uri) { mutableStateOf<FarResult<TextLoadResult>?>(null) }
     var showFind by remember(uri) { mutableStateOf(false) }
     var findQuery by remember(uri) { mutableStateOf("") }
     var editing by remember(uri) { mutableStateOf(false) }
@@ -319,20 +401,21 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
     var saveFeedback by remember(uri) { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     LaunchedEffect(uri) {
-        text = withContext(Dispatchers.IO) {
+        loaded = withContext(Dispatchers.IO) {
             farCatching {
                 val stream = ctx.contentResolver.openInputStream(uri)
                     ?: throw FileNotFoundException("Preview stream unavailable")
-                stream.use { it.readNBytes(256 * 1024).toString(Charsets.UTF_8) }
+                stream.use { readTextPreviewBounded(it) }
             }
         }
     }
 
-    when (val t = text) {
+    when (val t = loaded) {
         null -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         is FarResult.Err -> ErrorCard(ErrorInfo("Can't read this file", "The file couldn't be opened for preview.", true, t.error.code), modifier)
         is FarResult.Ok -> {
-            val allLines = remember(t.value) { t.value.lines() }
+            val result = t.value
+            val allLines = remember(result.text) { result.text.lines() }
             val visibleLines = remember(allLines, findQuery, showFind) {
                 if (showFind) filterTextLines(allLines, findQuery) else filterTextLines(allLines, "")
             }
@@ -364,10 +447,11 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
                         }
                         TextButton(
                             onClick = {
-                                draftText = t.value
+                                draftText = result.text
                                 saveFeedback = null
                                 editing = true
                             },
+                            enabled = !result.truncated,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_edit_button"),
                         ) {
                             Icon(Icons.Filled.Edit, null, Modifier.size(16.dp))
@@ -392,7 +476,7 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
                                     }
                                     when (saved) {
                                         is FarResult.Ok -> {
-                                            text = FarResult.Ok(draftText)
+                                            loaded = FarResult.Ok(TextLoadResult(draftText, truncated = false))
                                             editing = false
                                             saveFeedback = true to ctx.getString(R.string.files_preview_saved)
                                         }
@@ -407,6 +491,25 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
                             Icon(Icons.Filled.Save, null, Modifier.size(16.dp))
                             Text(" " + stringResource(R.string.files_preview_save))
                         }
+                    }
+                }
+                if (result.truncated) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = FarSpacing.screenPadding, vertical = 4.dp)
+                            .background(semantic.warning.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("file_preview_truncated_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.WarningAmber, null, Modifier.size(16.dp), tint = semantic.warning)
+                        Text(
+                            stringResource(R.string.files_preview_truncated),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = semantic.warning,
+                        )
                     }
                 }
                 saveFeedback?.let { (ok, msg) ->
@@ -493,28 +596,32 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
 private fun HexPreview(uri: Uri, modifier: Modifier) {
     val ctx = LocalContext.current
     val semantic = LocalSemanticColors.current
-    var headerBytes by remember(uri) { mutableStateOf<FarResult<ByteArray>?>(null) }
+    var offsetBytes by remember(uri) { mutableIntStateOf(0) }
+    var pageState by remember(uri) { mutableStateOf<FarResult<HexPageResult>?>(null) }
 
-    LaunchedEffect(uri) {
-        headerBytes = withContext(Dispatchers.IO) {
+    LaunchedEffect(uri, offsetBytes) {
+        pageState = withContext(Dispatchers.IO) {
             farCatching {
                 val stream = ctx.contentResolver.openInputStream(uri)
                     ?: throw FileNotFoundException("Binary preview stream unavailable")
-                stream.use { it.readNBytes(4096) }
+                stream.use { readBytePage(it, offsetBytes, 4096) }
             }
         }
     }
 
-    when (val res = headerBytes) {
+    when (val res = pageState) {
         null -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         is FarResult.Err -> ErrorCard(
             ErrorInfo("No preview for this file", "Far Files can't open this file here. Use Open with to view it in another app.", true, res.error.code),
             modifier,
         )
         is FarResult.Ok -> {
-            val bytes = res.value
-            val sig = remember(bytes) { detectBinarySignature(bytes) }
-            val rows = remember(bytes) { formatHexDump(bytes, 8) }
+            val page = res.value
+            val bytes = page.bytes
+            val sig = remember(bytes, offsetBytes) {
+                if (offsetBytes == 0) detectBinarySignature(bytes) else null
+            }
+            val rows = remember(bytes, offsetBytes) { formatHexDump(bytes, 8, offsetBytes) }
             Column(modifier.fillMaxSize()) {
                 Column(
                     Modifier
@@ -523,19 +630,49 @@ private fun HexPreview(uri: Uri, modifier: Modifier) {
                         .background(semantic.elevatedSurface, RoundedCornerShape(16.dp))
                         .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         stringResource(R.string.files_preview_hex_header),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Text(
-                        stringResource(R.string.files_preview_hex_signature, sig, bytes.size),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("files_preview_hex_signature"),
-                    )
+                    if (sig != null) {
+                        Text(
+                            stringResource(R.string.files_preview_hex_signature, sig, bytes.size),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("files_preview_hex_signature"),
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            stringResource(R.string.files_hex_offset_range, offsetBytes, bytes.size),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("files_hex_offset_label"),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { offsetBytes = (offsetBytes - 4096).coerceAtLeast(0) },
+                                enabled = offsetBytes > 0,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("files_hex_prev"),
+                            ) {
+                                Text(stringResource(R.string.files_hex_prev))
+                            }
+                            TextButton(
+                                onClick = { offsetBytes += 4096 },
+                                enabled = page.hasMore,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("files_hex_next"),
+                            ) {
+                                Text(stringResource(R.string.files_hex_next))
+                            }
+                        }
+                    }
                 }
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
@@ -576,11 +713,15 @@ private fun PdfPreview(uri: Uri, modifier: Modifier) {
     val ctx = LocalContext.current
     var renderer by remember(uri) { mutableStateOf<PdfRenderer?>(null) }
     var failed by remember(uri) { mutableStateOf(false) }
+    var zoomed2x by remember(uri) { mutableStateOf(false) }
+    val pageCache = remember(uri) { LruCache<Int, Bitmap>(4) }
+
     DisposableEffect(uri) {
         val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
         val r = pfd?.let { runCatching { PdfRenderer(it) }.getOrNull() }
         if (r == null) failed = true else renderer = r
         onDispose {
+            pageCache.evictAll()
             runCatching { renderer?.close() }
             runCatching { pfd?.close() }
         }
@@ -591,16 +732,48 @@ private fun PdfPreview(uri: Uri, modifier: Modifier) {
     }
     val r = renderer ?: return
     Column(modifier.fillMaxSize()) {
-        Text(
-            stringResource(R.string.files_pdf_page_count, r.pageCount),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
-        )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(List(r.pageCount) { it }) { _, index ->
-                val bmp by produceBitmap(r, index)
-                bmp?.let { Image(it.asImageBitmap(), "Page ${index + 1}", Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                stringResource(R.string.files_pdf_page_count, r.pageCount),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FarFilterPill(
+                selected = zoomed2x,
+                label = stringResource(if (zoomed2x) R.string.files_pdf_zoom_fit else R.string.files_pdf_zoom_2x),
+                onClick = { zoomed2x = !zoomed2x },
+                modifier = Modifier.testTag("files_pdf_zoom_toggle"),
+            )
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val pageWidth = if (zoomed2x) maxWidth * 2f else maxWidth
+            val hScroll = rememberScrollState()
+            val listModifier = if (zoomed2x) {
+                Modifier.fillMaxSize().horizontalScroll(hScroll)
+            } else {
+                Modifier.fillMaxSize()
+            }
+            LazyColumn(
+                modifier = listModifier.padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(List(r.pageCount) { it }) { _, index ->
+                    val bmp by produceBitmap(r, index, pageCache, zoomed2x)
+                    bmp?.let {
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = "Page ${index + 1}",
+                            modifier = Modifier.width(pageWidth),
+                            contentScale = ContentScale.FillWidth,
+                        )
+                    }
+                }
             }
         }
     }
@@ -609,12 +782,23 @@ private fun PdfPreview(uri: Uri, modifier: Modifier) {
 private val pdfLock = Any()
 
 @Composable
-private fun produceBitmap(r: PdfRenderer, index: Int) = produceState<Bitmap?>(null, r, index) {
+private fun produceBitmap(
+    r: PdfRenderer,
+    index: Int,
+    cache: LruCache<Int, Bitmap>,
+    zoomed2x: Boolean,
+) = produceState<Bitmap?>(cache.get(index * 2 + if (zoomed2x) 1 else 0), r, index, zoomed2x) {
+    val cacheKey = index * 2 + if (zoomed2x) 1 else 0
+    val cached = cache.get(cacheKey)
+    if (cached != null && !cached.isRecycled) {
+        value = cached
+        return@produceState
+    }
     value = withContext(Dispatchers.Default) {
         runCatching {
             synchronized(pdfLock) {
                 r.openPage(index).use { p ->
-                    val w = 1080
+                    val w = if (zoomed2x) 1800 else 1080
                     val h = (w.toFloat() / p.width * p.height).toInt().coerceAtLeast(1)
                     Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
                         it.eraseColor(Color.WHITE)
@@ -622,6 +806,6 @@ private fun produceBitmap(r: PdfRenderer, index: Int) = produceState<Bitmap?>(nu
                     }
                 }
             }
-        }.getOrNull()
+        }.getOrNull()?.also { bmp -> cache.put(cacheKey, bmp) }
     }
 }

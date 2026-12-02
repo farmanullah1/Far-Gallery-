@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import com.example.core.database.SavedSearch
+import com.example.core.media.MediaOrientation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -637,14 +638,20 @@ fun SearchScreen(
     onSaveSearch: ((String) -> Unit)? = null,
     onApplySavedSearch: ((SavedSearch) -> Unit)? = null,
     onDeleteSavedSearch: ((Long) -> Unit)? = null,
+    orientation: MediaOrientation? = null,
+    onOrientation: ((MediaOrientation?) -> Unit)? = null,
     subNav: (@Composable () -> Unit)? = null,
 ) {
     val hasActiveFilter = query.isNotBlank() ||
         scope != SearchScope.All ||
         dateRange != DateRangeFilter.Any ||
         sizeFilter != SizeFilter.Any ||
+        orientation != null ||
         selectedTag != null
-    val hasSecondaryFilter = dateRange != DateRangeFilter.Any || sizeFilter != SizeFilter.Any || selectedTag != null
+    val hasSecondaryFilter = dateRange != DateRangeFilter.Any ||
+        sizeFilter != SizeFilter.Any ||
+        orientation != null ||
+        selectedTag != null
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val semantic = LocalSemanticColors.current
@@ -851,11 +858,12 @@ fun SearchScreen(
                             IndexStatus.LimitedAccess -> stringResource(R.string.search_empty_limited_body)
                             else -> stringResource(R.string.search_empty_body)
                         },
-                        primary = if (scope != SearchScope.All || dateRange != DateRangeFilter.Any || sizeFilter != SizeFilter.Any || selectedTag != null) {
+                        primary = if (scope != SearchScope.All || dateRange != DateRangeFilter.Any || sizeFilter != SizeFilter.Any || orientation != null || selectedTag != null) {
                             ErrorAction(stringResource(R.string.action_clear_all), true) {
                                 onScope(SearchScope.All)
                                 onDateRange(DateRangeFilter.Any)
                                 onSizeFilter(SizeFilter.Any)
+                                onOrientation?.invoke(null)
                                 onSelectTag?.invoke(null)
                             }
                         } else null,
@@ -905,6 +913,7 @@ fun SearchScreen(
                                     onScope(SearchScope.All)
                                     onDateRange(DateRangeFilter.Any)
                                     onSizeFilter(SizeFilter.Any)
+                                    onOrientation?.invoke(null)
                                     onSelectTag?.invoke(null)
                                 },
                                 modifier = Modifier
@@ -1021,6 +1030,36 @@ fun SearchScreen(
                             )
                         }
                     }
+                    if (onOrientation != null) {
+                        Text(
+                            stringResource(R.string.search_orientation_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "ori_any") {
+                                FarFilterPill(
+                                    label = stringResource(R.string.orientation_any),
+                                    selected = orientation == null,
+                                    onClick = { onOrientation(null) },
+                                    modifier = Modifier.testTag("search_orientation_any"),
+                                )
+                            }
+                            items(MediaOrientation.entries, key = { it.name }) { ori ->
+                                val labelRes = when (ori) {
+                                    MediaOrientation.Portrait -> R.string.orientation_portrait
+                                    MediaOrientation.Landscape -> R.string.orientation_landscape
+                                    MediaOrientation.Square -> R.string.orientation_square
+                                }
+                                FarFilterPill(
+                                    label = stringResource(labelRes),
+                                    selected = ori == orientation,
+                                    onClick = { onOrientation(if (ori == orientation) null else ori) },
+                                    modifier = Modifier.testTag("search_orientation_${ori.name.lowercase()}"),
+                                )
+                            }
+                        }
+                    }
                     if (allTags.isNotEmpty() && onSelectTag != null) {
                         Text(
                             stringResource(R.string.search_tags_title),
@@ -1041,25 +1080,59 @@ fun SearchScreen(
                 }
                 val parsed = remember(query) { SearchQueryParser.parse(query) }
                 if (parsed.hasStructuredFilters) {
-                    val parts = buildList {
-                        parsed.inferredScope?.let { add(it.label) }
-                        parsed.inferredDateRange?.let { add(it.label) }
-                        parsed.yearFilter?.let { add(it.toString()) }
-                        parsed.inferredSizeFilter?.let { add(it.label) }
-                        parsed.tags.forEach { add("#$it") }
-                        if (parsed.effectiveTextQuery.isNotBlank()) add("“${parsed.effectiveTextQuery}”")
+                    val chips = buildList {
+                        parsed.inferredScope?.let { sc ->
+                            add(Triple("scope", "${sc.label} ×") { onQuery(SearchQueryParser.removeScopeTokens(query)) })
+                        }
+                        parsed.inferredOrientation?.let { ori ->
+                            val lbl = when (ori) {
+                                MediaOrientation.Portrait -> R.string.orientation_portrait
+                                MediaOrientation.Landscape -> R.string.orientation_landscape
+                                MediaOrientation.Square -> R.string.orientation_square
+                            }
+                            add(Triple("orientation", "__RES__$lbl") { onQuery(SearchQueryParser.removeOrientationTokens(query)) })
+                        }
+                        parsed.inferredDateRange?.let { dr ->
+                            add(Triple("date", "${dr.label} ×") { onQuery(SearchQueryParser.removeDateTokens(query)) })
+                        }
+                        parsed.yearFilter?.let { yr ->
+                            add(Triple("year", "$yr ×") { onQuery(SearchQueryParser.removeYearTokens(query)) })
+                        }
+                        parsed.inferredSizeFilter?.let { sz ->
+                            add(Triple("size", "${sz.label} ×") { onQuery(SearchQueryParser.removeSizeTokens(query)) })
+                        }
+                        if (parsed.editedOnly) {
+                            add(Triple("edited", "__RES__${R.string.search_filter_edited}") { onQuery(SearchQueryParser.removeEditedTokens(query)) })
+                        }
+                        if (parsed.farCapturedOnly) {
+                            add(Triple("camera", "__RES__${R.string.search_filter_camera}") { onQuery(SearchQueryParser.removeCameraTokens(query)) })
+                        }
+                        parsed.tags.forEach { tg ->
+                            add(Triple("tag_$tg", "#$tg ×") { onQuery(SearchQueryParser.removeTag(query, tg)) })
+                        }
                     }
-                    if (parts.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.search_parsed_summary, parts.joinToString(" · ")),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (chips.isNotEmpty()) {
+                        LazyRow(
                             modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .testTag("search_parsed_summary"),
-                        )
+                                .fillMaxWidth()
+                                .testTag("search_parsed_chips"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items(chips, key = { it.first }) { (key, rawLabel, onRemove) ->
+                                val resolvedLabel = if (rawLabel.startsWith("__RES__")) {
+                                    "${stringResource(rawLabel.removePrefix("__RES__").toInt())} ×"
+                                } else {
+                                    rawLabel
+                                }
+                                FarFilterPill(
+                                    label = resolvedLabel,
+                                    selected = true,
+                                    onClick = onRemove,
+                                    modifier = Modifier.testTag("search_parsed_chip_$key"),
+                                )
+                            }
+                        }
                     }
                 }
             }

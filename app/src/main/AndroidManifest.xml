@@ -61,7 +61,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="farGallery" />
+                <data android:scheme="fargallery" />
             </intent-filter>
 
             <!-- Open (VIEW) images and videos from any app -->
@@ -145,7 +145,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="farGallery" android:host="camera" />
+                <data android:scheme="fargallery" android:host="camera" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.media.action.IMAGE_CAPTURE" />

@@ -486,6 +486,98 @@ class DocumentOps(private val r: ContentResolver) {
     }
 }
 
+enum class BulkRenameMode { NumberedPrefix, FindReplace }
+
+data class BulkRenamePreview(
+    val docId: String,
+    val oldName: String,
+    val newName: String,
+    val canRename: Boolean,
+    val conflict: Boolean,
+)
+
+/** Conflict-aware planner for batch SAF file renaming. */
+object BulkRenamePlanner {
+    fun plan(
+        items: List<DocEntry>,
+        existingSiblingNames: Set<String>,
+        mode: BulkRenameMode,
+        prefixOrFind: String,
+        replaceWith: String = "",
+        startIndex: Int = 1,
+        padDigits: Int = 2,
+        preserveExtension: Boolean = true,
+    ): List<BulkRenamePreview> {
+        val selectedNames = items.map { it.name }.toSet()
+        val untouchedSiblings = existingSiblingNames - selectedNames
+        val cleanInput = prefixOrFind.replace('/', '_').replace("\u0000", "")
+        val cleanReplace = replaceWith.replace('/', '_').replace("\u0000", "")
+        var seq = startIndex.coerceAtLeast(0)
+
+        data class Draft(
+            val entry: DocEntry,
+            val candidate: String,
+            val invalid: Boolean,
+        )
+
+        val drafts = items.map { entry ->
+            if (!entry.canRename) {
+                Draft(entry, entry.name, invalid = false)
+            } else {
+                val dot = if (!entry.isDir && preserveExtension) entry.name.lastIndexOf('.').takeIf { it > 0 } else null
+                val stem = dot?.let { entry.name.substring(0, it) } ?: entry.name
+                val ext = dot?.let { entry.name.substring(it) } ?: ""
+
+                val candidate = when (mode) {
+                    BulkRenameMode.NumberedPrefix -> {
+                        val base = cleanInput.trim().ifEmpty { "Item_" }
+                        val num = seq.toString().padStart(padDigits.coerceIn(1, 6), '0')
+                        seq++
+                        "$base$num$ext"
+                    }
+                    BulkRenameMode.FindReplace -> {
+                        if (cleanInput.isEmpty()) entry.name
+                        else stem.replace(cleanInput, cleanReplace) + ext
+                    }
+                }.trim()
+
+                val invalid = candidate.isBlank() || '/' in candidate || '\u0000' in candidate
+                Draft(entry, if (invalid) entry.name else candidate, invalid)
+            }
+        }
+
+        val targetCounts = HashMap<String, Int>(drafts.size)
+        for (d in drafts) {
+            if (!d.invalid) {
+                targetCounts[d.candidate] = (targetCounts[d.candidate] ?: 0) + 1
+            }
+        }
+
+        return drafts.map { d ->
+            if (!d.entry.canRename) {
+                BulkRenamePreview(
+                    docId = d.entry.docId,
+                    oldName = d.entry.name,
+                    newName = d.entry.name,
+                    canRename = false,
+                    conflict = false,
+                )
+            } else {
+                val conflict = d.invalid ||
+                    d.candidate in untouchedSiblings ||
+                    (targetCounts[d.candidate] ?: 0) > 1
+                BulkRenamePreview(
+                    docId = d.entry.docId,
+                    oldName = d.entry.name,
+                    newName = d.candidate,
+                    canRename = true,
+                    conflict = conflict,
+                )
+            }
+        }
+    }
+}
+
 /* ------------------------------ Checksums ------------------------------ */
 object Checksums {
     fun sha256(input: InputStream): String {

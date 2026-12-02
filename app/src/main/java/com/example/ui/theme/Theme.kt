@@ -114,6 +114,8 @@ data class GlassTokens(
     val borderBottom: Color,
     val fallback: Color,
     val blur: Dp,
+    val borderWidth: Dp = 0.75.dp,
+    val highContrast: Boolean = false,
 )
 
 val LocalGlass = compositionLocalOf { lightGlass() }
@@ -158,6 +160,8 @@ private fun lightGlass(highContrast: Boolean = false) = GlassTokens(
     borderBottom = if (highContrast) Color.Black else Color.Black.copy(alpha = 0.14f),
     fallback = if (highContrast) Color.White else Color(0xFFF6F7FA),
     blur = if (highContrast) 0.dp else 24.dp,
+    borderWidth = if (highContrast) 1.5.dp else 0.75.dp,
+    highContrast = highContrast,
 )
 
 private fun darkGlass(amoled: Boolean = false, highContrast: Boolean = false) = GlassTokens(
@@ -177,6 +181,8 @@ private fun darkGlass(amoled: Boolean = false, highContrast: Boolean = false) = 
         else -> Color(0xFF1E1E24)
     },
     blur = if (highContrast) 0.dp else 24.dp,
+    borderWidth = if (highContrast) 1.5.dp else 0.75.dp,
+    highContrast = highContrast,
 )
 
 private fun legibleOnAccent(accent: Color): Color =
@@ -368,9 +374,12 @@ fun FarTheme(
         }
     }
 
+    val systemReducedMotion = rememberSystemReducedMotion()
+    val effectiveReducedMotion = reduceMotion || systemReducedMotion
+
     CompositionLocalProvider(
         LocalGlass provides (if (dark) darkGlass(amoled, highContrast) else lightGlass(highContrast)),
-        LocalReducedMotion provides reduceMotion,
+        LocalReducedMotion provides effectiveReducedMotion,
         LocalReduceTransparency provides (reduceTransparency || highContrast),
         LocalIsDark provides dark,
         LocalHapticsEnabled provides hapticsEnabled,

@@ -74,6 +74,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -91,6 +92,7 @@ import com.example.ui.components.FarFilterPill
 import com.example.core.media.ExifScrubber
 import com.example.core.media.MediaRow
 import com.example.core.media.QuickExifInfo
+import com.example.core.storage.BulkRenameMode
 import com.example.core.storage.Collision
 import com.example.feature.files.FileEntry
 import com.example.feature.files.FilePreview
@@ -635,6 +637,7 @@ fun FilesTab(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf<FileEntry?>(null) }
+    var bulkRenaming by remember { mutableStateOf<List<FileEntry>?>(null) }
     var deleting by remember { mutableStateOf<List<FileEntry>?>(null) }
     var zipping by remember { mutableStateOf<List<FileEntry>?>(null) }
     var conflicting by remember { mutableStateOf<FilesEvent.AskConflict?>(null) }
@@ -674,6 +677,7 @@ fun FilesTab(
                     )
                 }.onFailure { message = "Couldn't open share chooser." }
                 is FilesEvent.AskRename -> renaming = e.entry
+                is FilesEvent.AskBulkRename -> bulkRenaming = e.entries
                 is FilesEvent.AskDelete -> deleting = e.entries
                 is FilesEvent.AskZip -> zipping = e.entries
                 is FilesEvent.AskConflict -> conflicting = e
@@ -748,6 +752,104 @@ fun FilesTab(
             dismissButton = {
                 TextButton(
                     onClick = { conflicting = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
+    }
+
+    bulkRenaming?.let { list ->
+        var mode by remember(list) { mutableStateOf(BulkRenameMode.NumberedPrefix) }
+        var prefixOrFind by remember(list) { mutableStateOf("") }
+        var replaceWith by remember(list) { mutableStateOf("") }
+        val previews = remember(list, mode, prefixOrFind, replaceWith) {
+            fvm.previewBulkRename(list, mode, prefixOrFind, replaceWith)
+        }
+        val hasConflicts = previews.any { it.conflict }
+        val canApply = previews.any { it.canRename && !it.conflict && it.newName != it.oldName }
+        AlertDialog(
+            onDismissRequest = { bulkRenaming = null },
+            title = { Text(stringResource(R.string.files_bulk_rename_title, list.size)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FarFilterPill(
+                            selected = mode == BulkRenameMode.NumberedPrefix,
+                            label = stringResource(R.string.files_bulk_rename_prefix_mode),
+                            onClick = { mode = BulkRenameMode.NumberedPrefix },
+                            modifier = Modifier.testTag("bulk_rename_mode_prefix"),
+                        )
+                        FarFilterPill(
+                            selected = mode == BulkRenameMode.FindReplace,
+                            label = stringResource(R.string.files_bulk_rename_replace_mode),
+                            onClick = { mode = BulkRenameMode.FindReplace },
+                            modifier = Modifier.testTag("bulk_rename_mode_replace"),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = prefixOrFind,
+                        onValueChange = { prefixOrFind = it },
+                        label = {
+                            Text(
+                                stringResource(
+                                    if (mode == BulkRenameMode.NumberedPrefix) R.string.files_bulk_rename_prefix_label
+                                    else R.string.files_bulk_rename_find_label
+                                )
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("bulk_rename_prefix_or_find_input"),
+                    )
+                    if (mode == BulkRenameMode.FindReplace) {
+                        OutlinedTextField(
+                            value = replaceWith,
+                            onValueChange = { replaceWith = it },
+                            label = { Text(stringResource(R.string.files_bulk_rename_replace_label)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("bulk_rename_replace_input"),
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.files_bulk_rename_preview),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        previews.take(4).forEach { p ->
+                            Text(
+                                text = "${p.oldName} → ${p.newName}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                                color = if (p.conflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (hasConflicts) {
+                        Text(
+                            stringResource(R.string.files_bulk_rename_conflict),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("bulk_rename_conflict_warning"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        fvm.confirmBulkRename(list, mode, prefixOrFind, replaceWith)
+                        bulkRenaming = null
+                    },
+                    enabled = canApply,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("bulk_rename_confirm"),
+                ) {
+                    Text(stringResource(R.string.action_rename))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { bulkRenaming = null },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) { Text(stringResource(R.string.action_cancel)) }
             },
