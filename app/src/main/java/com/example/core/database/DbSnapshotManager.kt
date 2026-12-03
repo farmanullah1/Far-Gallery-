@@ -3,10 +3,11 @@ package com.example.core.database
 import android.content.Context
 import android.os.Build
 import android.os.StatFs
+import com.example.core.common.ErrorLogEngine
 import com.example.core.common.FarError
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
-import com.example.core.common.farCatching
+import com.example.core.common.mapThrowableToFarError
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -153,8 +154,16 @@ object DbSnapshotManager {
             FarResult.Ok(DbSnapshotOutcome(targetDir, copied, nowMs))
         } catch (t: Throwable) {
             runCatching { targetDir.deleteRecursively() }
-            val mapped = (farCatching<Unit> { throw t } as? FarResult.Err)?.error ?: FarError.Io()
-            LocalDiagnostics.recordEvent(ctx, mapped.code, "db_snapshot", t.javaClass.simpleName)
+            val mapped = runCatching { mapThrowableToFarError(t) }.getOrElse { FarError.Io() }
+            LocalDiagnostics.recordEvent(ctx, mapped.code, "db_snapshot", t.javaClass.simpleName, recordStructured = false)
+            ErrorLogEngine.recordNonFatal(
+                ctx = ctx,
+                code = mapped.code,
+                area = "db_snapshot",
+                detail = t.javaClass.simpleName,
+                throwable = t,
+                farError = mapped,
+            )
             FarResult.Err(mapped)
         }
     }

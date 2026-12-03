@@ -3,6 +3,7 @@ package com.example.feature.operations
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +18,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -80,6 +83,9 @@ fun OperationsScreen(
     onDismissOperation: (String) -> Unit,
     onClearAll: () -> Unit,
     onBack: () -> Unit,
+    errorLogOpenCount: Int = 0,
+    errorLogCrashCount: Int = 0,
+    onOpenErrorLog: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -147,6 +153,53 @@ fun OperationsScreen(
                     modifier = Modifier.testTag("operations_filter_completed"),
                 )
             }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FarSpacing.screenPadding, vertical = 4.dp)
+                .defaultMinSize(minHeight = 48.dp)
+                .background(semantic.elevatedSurface, RoundedCornerShape(18.dp))
+                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
+                .clickable(onClick = onOpenErrorLog)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .testTag("operations_open_error_log"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                Icons.Filled.BugReport,
+                contentDescription = stringResource(R.string.error_log_title),
+                tint = when {
+                    errorLogCrashCount > 0 -> MaterialTheme.colorScheme.error
+                    errorLogOpenCount > 0 -> semantic.warning
+                    else -> MaterialTheme.colorScheme.primary
+                },
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.error_log_operations_banner_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    if (errorLogOpenCount == 0 && errorLogCrashCount == 0) {
+                        stringResource(R.string.error_log_operations_banner_empty)
+                    } else {
+                        stringResource(R.string.error_log_summary_badge, errorLogOpenCount, errorLogCrashCount)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                stringResource(R.string.error_log_open_button),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
 
         LazyColumn(

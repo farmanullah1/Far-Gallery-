@@ -164,6 +164,7 @@ object DbRecoveryEngine {
         "media_asset",
         "vault_item",
         "identity_doc",
+        "error_log",
     )
 
     private val PRIVATE_NO_SIDECAR_TABLES = setOf("vault_item", "identity_doc")
@@ -183,6 +184,7 @@ object DbRecoveryEngine {
         "media_asset" to listOf("mediaStoreId", "displayName"),
         "vault_item" to listOf("id", "encryptedFileName", "ivHex"),
         "identity_doc" to listOf("id", "title", "docNumberCipherB64", "docNumberIvHex"),
+        "error_log" to listOf("id", "timestampMs", "errorCode", "errorMessage"),
     )
 
     fun readSqliteHeaderVersion(dbFile: File): Int? {

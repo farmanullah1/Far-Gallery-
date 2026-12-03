@@ -248,6 +248,33 @@ data class IdentityDocEntity(
     val updatedAt: Long,
 )
 
+/** Structured offline diagnostic error & crash log entry (privacy-sanitized, no PII). */
+@Entity(
+    tableName = "error_log",
+    indices = [
+        Index("timestampMs"),
+        Index("status"),
+        Index("severity"),
+        Index("cause"),
+    ],
+)
+data class ErrorLogEntity(
+    @PrimaryKey val id: String,
+    val timestampMs: Long,
+    val appVersion: String,
+    val deviceModel: String,
+    val osVersion: String,
+    val errorCode: String,
+    val errorMessage: String,
+    val stackTrace: String,
+    val contextSummary: String,
+    val cause: String,
+    val severity: String,
+    val status: String,
+    val isFatal: Boolean,
+    val stepsToReproduceJson: String,
+)
+
 @Dao
 interface AlbumDao {
     @Query("SELECT * FROM album ORDER BY pinned DESC, sortOrder, name")
@@ -726,6 +753,56 @@ interface IdentityDocDao {
     suspend fun delete(id: String)
 }
 
+@Dao
+interface ErrorLogDao {
+    @Query("SELECT * FROM error_log ORDER BY timestampMs DESC")
+    fun observeAll(): Flow<List<ErrorLogEntity>>
+
+    @Query("SELECT * FROM error_log ORDER BY timestampMs DESC")
+    suspend fun allSnapshot(): List<ErrorLogEntity>
+
+    @Query("SELECT COUNT(*) FROM error_log WHERE status != 'Resolved'")
+    fun openCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM error_log WHERE isFatal = 1 AND status != 'Resolved'")
+    fun openCrashCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM error_log")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ErrorLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ErrorLogEntity>)
+
+    @Query("UPDATE error_log SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: String, status: String)
+
+    @Query("DELETE FROM error_log WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM error_log WHERE status = 'Resolved'")
+    suspend fun clearResolved()
+
+    @Query("DELETE FROM error_log")
+    suspend fun clearAll()
+
+    @Query(
+        "DELETE FROM error_log WHERE id IN (" +
+            "SELECT id FROM error_log ORDER BY CASE WHEN status = 'Resolved' THEN 0 ELSE 1 END ASC, timestampMs ASC LIMIT :excess" +
+            ")"
+    )
+    suspend fun pruneExcess(excess: Int)
+
+    @androidx.room.Transaction
+    suspend fun insertAndTrim(items: List<ErrorLogEntity>, maxEntries: Int = 500) {
+        if (items.isNotEmpty()) upsertAll(items)
+        val total = count()
+        if (total > maxEntries) pruneExcess(total - maxEntries)
+    }
+}
+
 @Database(
     entities = [
         AlbumEntity::class,
@@ -753,8 +830,9 @@ interface IdentityDocDao {
         OperationItemEntity::class,
         VaultItemEntity::class,
         IdentityDocEntity::class,
+        ErrorLogEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class FarDatabase : RoomDatabase() {
@@ -775,6 +853,7 @@ abstract class FarDatabase : RoomDatabase() {
     abstract fun quarantine(): QuarantineDao
     abstract fun vaultItems(): VaultDao
     abstract fun identityDocs(): IdentityDocDao
+    abstract fun errorLogs(): ErrorLogDao
 
     companion object {
         @Volatile
@@ -973,8 +1052,38 @@ abstract class FarDatabase : RoomDatabase() {
             }
         }
 
-        const val CURRENT_VERSION = 5
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `error_log` (
+                        `id` TEXT NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `appVersion` TEXT NOT NULL,
+                        `deviceModel` TEXT NOT NULL,
+                        `osVersion` TEXT NOT NULL,
+                        `errorCode` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `stackTrace` TEXT NOT NULL,
+                        `contextSummary` TEXT NOT NULL,
+                        `cause` TEXT NOT NULL,
+                        `severity` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isFatal` INTEGER NOT NULL,
+                        `stepsToReproduceJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_log_timestampMs` ON `error_log` (`timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_log_status` ON `error_log` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_log_severity` ON `error_log` (`severity`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_error_log_cause` ON `error_log` (`cause`)")
+            }
+        }
+
+        const val CURRENT_VERSION = 6
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         fun get(ctx: Context): FarDatabase = instance ?: synchronized(this) {
             val appCtx = ctx.applicationContext

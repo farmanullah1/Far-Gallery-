@@ -115,6 +115,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 
 import androidx.navigation.compose.rememberNavController
 
@@ -147,6 +148,8 @@ import com.example.Permissions
 import com.example.R
 
 import com.example.core.common.FarResult
+import com.example.core.common.ErrorLogExporter
+import com.example.core.common.ErrorStatus
 
 import com.example.core.common.LocalDiagnostics
 
@@ -159,6 +162,7 @@ import com.example.core.database.DbRecoveryEngine
 import com.example.core.database.DbRecoveryPhase
 import com.example.core.database.DbRecoveryStateBus
 import com.example.core.database.EditRecipe
+import com.example.core.database.ErrorLogRepository
 
 import com.example.core.database.FarDatabase
 
@@ -261,6 +265,7 @@ import com.example.feature.recovery.DbRecoveryHostScreen
 import com.example.core.integration.simservice.UnavailableSimServiceGateway
 import com.example.core.storage.MediaBackup
 import com.example.feature.connections.ConnectionsScreen
+import com.example.feature.diagnostics.ErrorLogScreen
 import com.example.feature.operations.OperationsScreen
 import com.example.feature.settings.SettingsScreen
 
@@ -490,6 +495,33 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
             db.operations().recent().catch { emit(emptyList()) }
 
         }.collectAsState(initial = emptyList())
+
+        val errorLogRepo = remember(ctx, db) {
+            ErrorLogRepository(ctx.applicationContext, db.errorLogs())
+        }
+        val errorLogs by remember(errorLogRepo) {
+            errorLogRepo.logs.catch { emit(emptyList()) }
+        }.collectAsState(initial = emptyList())
+        val openErrorLogCount = remember(errorLogs) {
+            errorLogs.count { it.status != ErrorStatus.Resolved }
+        }
+        val openErrorLogCrashCount = remember(errorLogs) {
+            errorLogs.count { it.isFatal && it.status != ErrorStatus.Resolved }
+        }
+
+        LaunchedEffect(errorLogRepo) {
+            withContext(Dispatchers.IO) {
+                errorLogRepo.flushSpool()
+            }
+        }
+
+        val currentBackStack by nav.currentBackStackEntryAsState()
+        LaunchedEffect(currentBackStack?.destination?.route) {
+            val route = currentBackStack?.destination?.route ?: return@LaunchedEffect
+            withContext(Dispatchers.IO) {
+                LocalDiagnostics.recordBreadcrumb(ctx, route, "navigate")
+            }
+        }
 
 
 
@@ -3874,6 +3906,9 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             onOpenOperations = { nav.navigate("operations") },
                             simSnapshot = UnavailableSimServiceGateway.inspectStatus(),
                             onOpenConnections = { nav.navigate("connections") },
+                            errorLogOpenCount = openErrorLogCount,
+                            errorLogCrashCount = openErrorLogCrashCount,
+                            onOpenErrorLog = { nav.navigate("error_log") },
                             onBackupMediaToFolder = {
                                 AppLockStateHolder.suppressNextBackgroundLock()
                                 backupMediaTreeLauncher.launch(null)
@@ -3939,6 +3974,72 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                     db.operations().clearAll()
                                     db.operationItems().clearAll()
                                     TransferJobStore.clearAll(ctx)
+                                }
+                            },
+                            errorLogOpenCount = openErrorLogCount,
+                            errorLogCrashCount = openErrorLogCrashCount,
+                            onOpenErrorLog = { nav.navigate("error_log") },
+                            onBack = { nav.popBackStack() },
+                        )
+                    }
+                }
+                composable("error_log") {
+                    FarErrorBoundary(
+                        faultCode = null,
+                        onRecover = { nav.popBackStack() },
+                        onBack = { nav.popBackStack() },
+                    ) {
+                        ErrorLogScreen(
+                            logs = errorLogs,
+                            onUpdateStatus = { id, status ->
+                                scope.launch(Dispatchers.IO) {
+                                    errorLogRepo.updateStatus(id, status)
+                                }
+                            },
+                            onDeleteEntry = { id ->
+                                scope.launch(Dispatchers.IO) {
+                                    errorLogRepo.deleteEntry(id)
+                                }
+                            },
+                            onClearResolved = {
+                                scope.launch(Dispatchers.IO) {
+                                    errorLogRepo.clearResolved()
+                                }
+                            },
+                            onClearAll = {
+                                scope.launch(Dispatchers.IO) {
+                                    errorLogRepo.clearAll()
+                                    LocalDiagnostics.clearAll(ctx)
+                                }
+                            },
+                            onExportDownloads = { records, format ->
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        ErrorLogExporter.exportToDownloads(ctx, records, format)
+                                    }
+                                    toast = if (res is FarResult.Ok) {
+                                        ctx.getString(R.string.error_log_export_saved)
+                                    } else {
+                                        ctx.getString(R.string.error_log_export_failed)
+                                    }
+                                }
+                            },
+                            onShareBundle = { records, format ->
+                                scope.launch {
+                                    val chooserTitle = ctx.getString(R.string.error_log_share_action)
+                                    val res = withContext(Dispatchers.IO) {
+                                        ErrorLogExporter.prepareShareIntent(ctx, records, format, chooserTitle)
+                                    }
+                                    when (res) {
+                                        is FarResult.Ok -> {
+                                            AppLockStateHolder.suppressNextBackgroundLock()
+                                            runCatching { activity.startActivity(res.value) }
+                                                .onFailure { toast = ctx.getString(R.string.error_log_share_failed) }
+                                        }
+                                        is FarResult.Err -> {
+                                            toast = ctx.getString(R.string.error_log_share_failed)
+                                        }
+                                    }
                                 }
                             },
                             onBack = { nav.popBackStack() },

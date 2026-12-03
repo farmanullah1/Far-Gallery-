@@ -133,7 +133,9 @@ fun FarErrorBoundary(
     val ctx = LocalContext.current
     var recoveryNonce by remember { mutableIntStateOf(0) }
     if (faultCode != null) {
-        LocalDiagnostics.recordEvent(ctx, faultCode, "error_boundary", "recovered_ui")
+        androidx.compose.runtime.LaunchedEffect(faultCode) {
+            LocalDiagnostics.recordEvent(ctx, faultCode, "error_boundary", "recovered_ui")
+        }
         Box(
             modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
             contentAlignment = Alignment.Center,

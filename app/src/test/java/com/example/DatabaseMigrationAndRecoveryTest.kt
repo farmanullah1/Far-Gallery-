@@ -74,12 +74,17 @@ class DatabaseMigrationAndRecoveryTest {
             1 to 3,
             1 to 4,
             1 to 5,
+            1 to 6,
             2 to 3,
             2 to 4,
             2 to 5,
+            2 to 6,
             3 to 4,
             3 to 5,
+            3 to 6,
             4 to 5,
+            4 to 6,
+            5 to 6,
         )
 
         for ((from, to) in pairs) {
@@ -145,6 +150,12 @@ class DatabaseMigrationAndRecoveryTest {
                 }
                 migrated.query("SELECT docid FROM tag_fts WHERE tag_fts MATCH 'passport*'").use { c ->
                     assertTrue("tag_fts rebuild missing migrated tag on $from->$to", c.moveToFirst())
+                }
+            }
+            if (to >= 6) {
+                migrated.query("SELECT COUNT(*) FROM error_log").use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals(0, c.getInt(0))
                 }
             }
             migrated.close()

@@ -25,10 +25,12 @@ import com.example.app.IncomingRoute
 import com.example.app.IntentRouter
 import com.example.core.common.AppLockStateHolder
 import com.example.core.common.CrashLoopTracker
+import com.example.core.common.ErrorLogEngine
 import com.example.core.common.FarCacheManager
 import com.example.core.common.IncomingMediaResolver
 import com.example.core.common.IncomingResult
 import com.example.core.common.LocalDiagnostics
+import com.example.core.database.ErrorLogRepository
 import com.example.core.database.FarDatabase
 import com.example.feature.settings.FarSettings
 import com.example.feature.settings.SettingsStore
@@ -49,8 +51,15 @@ import kotlinx.coroutines.launch
 class FarApplication : Application(), ImageLoaderFactory {
     private val appExceptionHandler = CoroutineExceptionHandler { _, e ->
         runCatching {
-            LocalDiagnostics.recordEvent(this, "FG-APP-INIT", "app_scope", e.javaClass.simpleName)
+            LocalDiagnostics.recordEvent(this, "FG-APP-INIT", "app_scope", e.javaClass.simpleName, recordStructured = false)
             LocalDiagnostics.recordBreadcrumb(this, "app", "uncaught_coroutine", e.javaClass.simpleName)
+            ErrorLogEngine.recordNonFatal(
+                ctx = this,
+                code = "FG-APP-INIT",
+                area = "app_scope",
+                detail = "uncaught_coroutine",
+                throwable = e,
+            )
         }
     }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
@@ -86,6 +95,13 @@ class FarApplication : Application(), ImageLoaderFactory {
             )
         }
         installCrashNote()
+        ErrorLogEngine.bindApplicationContext(this)
+        ErrorLogEngine.onRecordHook = { ctx, record ->
+            appScope.launch {
+                val repo = ErrorLogRepository(ctx, FarDatabase.get(ctx).errorLogs())
+                repo.record(record)
+            }
+        }
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -131,11 +147,20 @@ class FarApplication : Application(), ImageLoaderFactory {
                 FarCacheManager.applyDiskCacheSize(this@FarApplication, configuredMb)
             }
             try {
-                FarDatabase.get(this@FarApplication).operations().markInterrupted(System.currentTimeMillis())
+                val db = FarDatabase.get(this@FarApplication)
+                db.operations().markInterrupted(System.currentTimeMillis())
+                ErrorLogRepository(this@FarApplication, db.errorLogs()).flushSpool()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                LocalDiagnostics.recordEvent(this@FarApplication, "FG-DB-INIT", "mark_interrupted", e.javaClass.simpleName)
+                LocalDiagnostics.recordEvent(this@FarApplication, "FG-DB-INIT", "mark_interrupted", e.javaClass.simpleName, recordStructured = false)
+                ErrorLogEngine.recordNonFatal(
+                    ctx = this@FarApplication,
+                    code = "FG-DB-INIT",
+                    area = "mark_interrupted",
+                    detail = "database startup recovery",
+                    throwable = e,
+                )
             }
         }
     }
@@ -241,7 +266,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun handleIntent(intent: Intent?) {
         val r = runCatching { IntentRouter.classify(intent) }
             .onFailure { err ->
-                LocalDiagnostics.recordEvent(getApplication(), "FG-INTENT", "classify", err.javaClass.simpleName)
+                LocalDiagnostics.recordEvent(getApplication(), "FG-INTENT", "classify", err.javaClass.simpleName, recordStructured = false)
+                ErrorLogEngine.recordNonFatal(
+                    ctx = getApplication(),
+                    code = "FG-INTENT",
+                    area = "intent_classify",
+                    detail = "incoming intent",
+                    throwable = err,
+                )
             }
             .getOrDefault(IncomingRoute.None)
         _route.value = r
@@ -250,7 +282,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _incoming.value = runCatching {
                     IncomingMediaResolver(getApplication<Application>().contentResolver).resolve(r.intent)
                 }.onFailure { err ->
-                    LocalDiagnostics.recordEvent(getApplication(), "FG-INCOMING", "resolve", err.javaClass.simpleName)
+                    LocalDiagnostics.recordEvent(getApplication(), "FG-INCOMING", "resolve", err.javaClass.simpleName, recordStructured = false)
+                    ErrorLogEngine.recordNonFatal(
+                        ctx = getApplication(),
+                        code = "FG-INCOMING",
+                        area = "incoming_resolve",
+                        detail = "incoming share",
+                        throwable = err,
+                    )
                 }.getOrNull()
             }
         }

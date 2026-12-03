@@ -115,38 +115,80 @@ sealed interface FarResult<out T> {
  * - OutOfMemoryError is mapped only here (around bitmap/decoder work); caller should downsample + trim caches.
  * - Anything unexpected becomes Unknown so the UI shows a safe card instead of crashing.
  */
+@PublishedApi
+internal fun mapThrowableToFarError(t: Throwable): FarError = when (t) {
+    is TimeoutCancellationException -> FarError.Timeout()
+    is CancellationException -> throw t
+    is TimeoutException -> FarError.Timeout()
+    is FileNotFoundException -> FarError.Missing()
+    is SecurityException -> FarError.PermissionRevoked("media")
+    is OutOfMemoryError -> FarError.OutOfMemory()
+    is SQLiteFullException -> FarError.StorageFull(null, null)
+    is SQLiteDatabaseCorruptException -> FarError.Corrupt()
+    is SQLiteException -> FarError.Io()
+    is IOException -> {
+        val msg = t.message.orEmpty()
+        if ("ENOSPC" in msg || "No space left" in msg) FarError.StorageFull(null, null)
+        else FarError.Io()
+    }
+    is IllegalStateException -> FarError.ProviderUnavailable()
+    is IllegalArgumentException -> FarError.InvalidInput(t.message ?: "unsupported uri scheme")
+    else -> FarError.Unknown()
+}
+
 inline fun <T> farCatching(block: () -> T): FarResult<T> = try {
     FarResult.Ok(block())
-} catch (_: TimeoutCancellationException) {
-    FarResult.Err(FarError.Timeout())
+} catch (e: TimeoutCancellationException) {
+    val err = FarError.Timeout()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
 } catch (e: CancellationException) {
     throw e
-} catch (_: TimeoutException) {
-    FarResult.Err(FarError.Timeout())
-} catch (_: FileNotFoundException) {
-    FarResult.Err(FarError.Missing())
-} catch (_: SecurityException) {
-    FarResult.Err(FarError.PermissionRevoked("media"))
-} catch (_: OutOfMemoryError) {
-    FarResult.Err(FarError.OutOfMemory())
-} catch (_: SQLiteFullException) {
-    FarResult.Err(FarError.StorageFull(null, null))
-} catch (_: SQLiteDatabaseCorruptException) {
-    FarResult.Err(FarError.Corrupt())
-} catch (_: SQLiteException) {
-    FarResult.Err(FarError.Io())
+} catch (e: TimeoutException) {
+    val err = FarError.Timeout()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: FileNotFoundException) {
+    val err = FarError.Missing()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: SecurityException) {
+    val err = FarError.PermissionRevoked("media")
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: OutOfMemoryError) {
+    val err = FarError.OutOfMemory()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: SQLiteFullException) {
+    val err = FarError.StorageFull(null, null)
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: SQLiteDatabaseCorruptException) {
+    val err = FarError.Corrupt()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: SQLiteException) {
+    val err = FarError.Io()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
 } catch (e: IOException) {
     val msg = e.message.orEmpty()
-    when {
-        "ENOSPC" in msg || "No space left" in msg -> FarResult.Err(FarError.StorageFull(null, null))
-        else -> FarResult.Err(FarError.Io())
-    }
-} catch (_: IllegalStateException) {
-    FarResult.Err(FarError.ProviderUnavailable())
+    val err = if ("ENOSPC" in msg || "No space left" in msg) FarError.StorageFull(null, null) else FarError.Io()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: IllegalStateException) {
+    val err = FarError.ProviderUnavailable()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
 } catch (e: IllegalArgumentException) {
-    FarResult.Err(FarError.InvalidInput(e.message ?: "unsupported uri scheme"))
-} catch (_: RuntimeException) {
-    FarResult.Err(FarError.Unknown())
+    val err = FarError.InvalidInput(e.message ?: "unsupported uri scheme")
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
+} catch (e: RuntimeException) {
+    val err = FarError.Unknown()
+    ErrorLogEngine.recordBoundaryFailure(err, "far_catching", e)
+    FarResult.Err(err)
 }
 
 /** Privacy-safe local crash, 30-event error log & 200-breadcrumb ring buffer (no file names, URIs, GPS, or OCR text). */
@@ -174,7 +216,14 @@ object LocalDiagnostics {
         runCatching { File(ctx.filesDir, "last_crash.txt").delete() }
     }
 
-    fun recordEvent(ctx: Context, code: String, area: String, detail: String = "") {
+    @JvmOverloads
+    fun recordEvent(
+        ctx: Context,
+        code: String,
+        area: String,
+        detail: String = "",
+        recordStructured: Boolean = true,
+    ) {
         runCatching {
             synchronized(lock) {
                 val f = File(ctx.filesDir, "diagnostics.log")
@@ -183,6 +232,9 @@ object LocalDiagnostics {
                 val entry = "${System.currentTimeMillis()}|${sanitizeToken(code, 24)}|${sanitizeToken(area, 32)}|$safeDetail"
                 val trimmed = (existing + entry).takeLast(MAX_LOG_LINES)
                 f.writeText(trimmed.joinToString("\n"))
+            }
+            if (recordStructured) {
+                ErrorLogEngine.recordNonFatal(ctx = ctx, code = code, area = area, detail = detail)
             }
         }
     }
@@ -212,6 +264,12 @@ object LocalDiagnostics {
         else emptyList()
     }
 
+    fun readBreadcrumbsChronological(ctx: Context, limit: Int = 12): List<String> = synchronized(lock) {
+        val f = File(ctx.filesDir, "breadcrumbs.log")
+        if (f.exists()) runCatching { f.readLines().filter { it.isNotBlank() }.takeLast(limit) }.getOrDefault(emptyList())
+        else emptyList()
+    }
+
     fun clearAll(ctx: Context) {
         runCatching {
             synchronized(lock) {
@@ -221,6 +279,7 @@ object LocalDiagnostics {
                 File(ctx.filesDir, "crash_timestamps.txt").delete()
                 File(ctx.filesDir, "crash_count.txt").delete()
             }
+            ErrorLogEngine.clearSpool(ctx)
         }
     }
 
@@ -292,6 +351,7 @@ object CrashLoopTracker {
                 val countFile = File(ctx.filesDir, "crash_count.txt")
                 countFile.writeText(updated.size.toString())
             }
+            ErrorLogEngine.recordFatalCrashSync(ctx, error, startMs, nowMs)
         }
     }
 

@@ -60,27 +60,35 @@ suspend fun <T> safeContentResolver(
     timeoutMs: Long = 15_000L,
     scope: String = "media",
     block: suspend () -> T?,
-): FarResult<T> = try {
-    val value = if (timeoutMs > 0L) withTimeout(timeoutMs) { block() } else block()
-    if (value != null) FarResult.Ok(value) else FarResult.Err(FarError.ProviderUnavailable())
-} catch (_: TimeoutCancellationException) {
-    FarResult.Err(FarError.Timeout())
-} catch (e: CancellationException) {
-    throw e
-} catch (_: TimeoutException) {
-    FarResult.Err(FarError.Timeout())
-} catch (_: SecurityException) {
-    FarResult.Err(FarError.PermissionRevoked(scope))
-} catch (_: FileNotFoundException) {
-    FarResult.Err(FarError.Missing())
-} catch (e: IOException) {
-    mapIoException(e)
-} catch (_: IllegalStateException) {
-    FarResult.Err(FarError.ProviderUnavailable())
-} catch (e: IllegalArgumentException) {
-    FarResult.Err(FarError.InvalidInput(e.message ?: "invalid resolver argument"))
-} catch (_: RuntimeException) {
-    FarResult.Err(FarError.Unknown())
+): FarResult<T> {
+    val area = when (scope) {
+        "folder" -> "saf_storage"
+        "media" -> "media_resolver"
+        else -> "content_resolver"
+    }
+    return try {
+        val value = if (timeoutMs > 0L) withTimeout(timeoutMs) { block() } else block()
+        if (value != null) FarResult.Ok(value)
+        else recordAndErr(FarError.ProviderUnavailable(), area, detail = "null resolver result")
+    } catch (e: TimeoutCancellationException) {
+        recordAndErr(FarError.Timeout(), area, e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: TimeoutException) {
+        recordAndErr(FarError.Timeout(), area, e)
+    } catch (e: SecurityException) {
+        recordAndErr(FarError.PermissionRevoked(scope), area, e)
+    } catch (e: FileNotFoundException) {
+        recordAndErr(FarError.Missing(), area, e)
+    } catch (e: IOException) {
+        mapIoException(e, area)
+    } catch (e: IllegalStateException) {
+        recordAndErr(FarError.ProviderUnavailable(), area, e)
+    } catch (e: IllegalArgumentException) {
+        recordAndErr(FarError.InvalidInput(e.message ?: "invalid resolver argument"), area, e)
+    } catch (e: RuntimeException) {
+        recordAndErr(FarError.Unknown(), area, e)
+    }
 }
 
 /** Safe boundary for Storage Access Framework (SAF) document tree calls. */
@@ -102,22 +110,22 @@ suspend fun <T> safeRoom(
 ): FarResult<T> = try {
     val value = if (timeoutMs > 0L) withTimeout(timeoutMs) { block() } else block()
     FarResult.Ok(value)
-} catch (_: TimeoutCancellationException) {
-    FarResult.Err(FarError.Timeout())
+} catch (e: TimeoutCancellationException) {
+    recordAndErr(FarError.Timeout(), "room_database", e)
 } catch (e: CancellationException) {
     throw e
-} catch (_: SQLiteFullException) {
-    FarResult.Err(FarError.StorageFull(null, null))
-} catch (_: SQLiteDatabaseCorruptException) {
-    FarResult.Err(FarError.Corrupt())
-} catch (_: SQLiteException) {
-    FarResult.Err(FarError.Io())
+} catch (e: SQLiteFullException) {
+    recordAndErr(FarError.StorageFull(null, null), "room_database", e)
+} catch (e: SQLiteDatabaseCorruptException) {
+    recordAndErr(FarError.Corrupt(), "room_database", e)
+} catch (e: SQLiteException) {
+    recordAndErr(FarError.Io(), "room_database", e)
 } catch (e: IOException) {
-    mapIoException(e)
-} catch (_: IllegalStateException) {
-    FarResult.Err(FarError.ProviderUnavailable())
-} catch (_: RuntimeException) {
-    FarResult.Err(FarError.Unknown())
+    mapIoException(e, "room_database")
+} catch (e: IllegalStateException) {
+    recordAndErr(FarError.ProviderUnavailable(), "room_database", e)
+} catch (e: RuntimeException) {
+    recordAndErr(FarError.Unknown(), "room_database", e)
 }
 
 /** Safe boundary for CameraX / Camera2 hardware calls. */
@@ -125,14 +133,14 @@ inline fun <T> safeCamera(block: () -> T): FarResult<T> = try {
     FarResult.Ok(block())
 } catch (e: CancellationException) {
     throw e
-} catch (_: SecurityException) {
-    FarResult.Err(FarError.PermissionRevoked("camera"))
+} catch (e: SecurityException) {
+    recordAndErr(FarError.PermissionRevoked("camera"), "camera_hardware", e)
 } catch (e: IllegalStateException) {
-    FarResult.Err(FarError.Hardware(e.message?.take(48).orEmpty()))
+    recordAndErr(FarError.Hardware(e.message?.take(48).orEmpty()), "camera_hardware", e)
 } catch (e: IllegalArgumentException) {
-    FarResult.Err(FarError.InvalidInput(e.message ?: "unsupported camera option"))
+    recordAndErr(FarError.InvalidInput(e.message ?: "unsupported camera option"), "camera_hardware", e)
 } catch (e: RuntimeException) {
-    FarResult.Err(FarError.Hardware(e.javaClass.simpleName))
+    recordAndErr(FarError.Hardware(e.javaClass.simpleName), "camera_hardware", e)
 }
 
 /** Safe boundary for Media3 ExoPlayer / Transformer calls. */
@@ -140,20 +148,20 @@ inline fun <T> safeMedia3(block: () -> T): FarResult<T> = try {
     FarResult.Ok(block())
 } catch (e: CancellationException) {
     throw e
-} catch (_: SecurityException) {
-    FarResult.Err(FarError.PermissionRevoked("media"))
-} catch (_: FileNotFoundException) {
-    FarResult.Err(FarError.Missing())
-} catch (_: OutOfMemoryError) {
-    FarResult.Err(FarError.OutOfMemory())
+} catch (e: SecurityException) {
+    recordAndErr(FarError.PermissionRevoked("media"), "media3_playback", e)
+} catch (e: FileNotFoundException) {
+    recordAndErr(FarError.Missing(), "media3_playback", e)
+} catch (e: OutOfMemoryError) {
+    recordAndErr(FarError.OutOfMemory(), "media3_playback", e)
 } catch (e: IOException) {
-    mapIoException(e)
+    mapIoException(e, "media3_playback")
 } catch (e: IllegalStateException) {
-    FarResult.Err(FarError.Hardware(e.javaClass.simpleName))
+    recordAndErr(FarError.Hardware(e.javaClass.simpleName), "media3_playback", e)
 } catch (e: IllegalArgumentException) {
-    FarResult.Err(FarError.Unsupported(e.message?.take(48) ?: "codec"))
-} catch (_: RuntimeException) {
-    FarResult.Err(FarError.Corrupt())
+    recordAndErr(FarError.Unsupported(e.message?.take(48) ?: "codec"), "media3_playback", e)
+} catch (e: RuntimeException) {
+    recordAndErr(FarError.Corrupt(), "media3_playback", e)
 }
 
 /** Safe boundary for on-device ML Kit / OCR / Barcode inference calls. */
@@ -163,20 +171,20 @@ suspend fun <T> safeMl(
 ): FarResult<T> = try {
     val value = if (timeoutMs > 0L) withTimeout(timeoutMs) { block() } else block()
     FarResult.Ok(value)
-} catch (_: TimeoutCancellationException) {
-    FarResult.Err(FarError.Timeout())
+} catch (e: TimeoutCancellationException) {
+    recordAndErr(FarError.Timeout(), "ml_inference", e)
 } catch (e: CancellationException) {
     throw e
-} catch (_: OutOfMemoryError) {
-    FarResult.Err(FarError.OutOfMemory())
-} catch (_: FileNotFoundException) {
-    FarResult.Err(FarError.Missing())
-} catch (_: SecurityException) {
-    FarResult.Err(FarError.PermissionRevoked("media"))
+} catch (e: OutOfMemoryError) {
+    recordAndErr(FarError.OutOfMemory(), "ml_inference", e)
+} catch (e: FileNotFoundException) {
+    recordAndErr(FarError.Missing(), "ml_inference", e)
+} catch (e: SecurityException) {
+    recordAndErr(FarError.PermissionRevoked("media"), "ml_inference", e)
 } catch (e: IOException) {
-    mapIoException(e)
+    mapIoException(e, "ml_inference")
 } catch (e: Exception) {
-    FarResult.Err(FarError.Model(e.javaClass.simpleName))
+    recordAndErr(FarError.Model(e.javaClass.simpleName), "ml_inference", e)
 }
 
 /**
@@ -185,35 +193,46 @@ suspend fun <T> safeMl(
  */
 inline fun <T> safeDecode(block: () -> T?): FarResult<T> = try {
     val decoded = block()
-    if (decoded != null) FarResult.Ok(decoded) else FarResult.Err(FarError.Corrupt())
+    if (decoded != null) FarResult.Ok(decoded)
+    else recordAndErr(FarError.Corrupt(), "image_decoder", detail = "null decode output")
 } catch (e: CancellationException) {
     throw e
-} catch (_: OutOfMemoryError) {
-    FarResult.Err(FarError.OutOfMemory())
-} catch (_: FileNotFoundException) {
-    FarResult.Err(FarError.Missing())
-} catch (_: SecurityException) {
-    FarResult.Err(FarError.PermissionRevoked("media"))
+} catch (e: OutOfMemoryError) {
+    recordAndErr(FarError.OutOfMemory(), "image_decoder", e)
+} catch (e: FileNotFoundException) {
+    recordAndErr(FarError.Missing(), "image_decoder", e)
+} catch (e: SecurityException) {
+    recordAndErr(FarError.PermissionRevoked("media"), "image_decoder", e)
 } catch (e: IOException) {
     val msg = e.message.orEmpty()
-    when {
-        "ENOSPC" in msg || "No space left" in msg -> FarResult.Err(FarError.StorageFull(null, null))
-        else -> FarResult.Err(FarError.Corrupt())
-    }
-} catch (_: IllegalStateException) {
-    FarResult.Err(FarError.Corrupt())
-} catch (_: IllegalArgumentException) {
-    FarResult.Err(FarError.Unsupported("decode"))
-} catch (_: RuntimeException) {
-    FarResult.Err(FarError.Corrupt())
+    val err = if ("ENOSPC" in msg || "No space left" in msg) FarError.StorageFull(null, null) else FarError.Corrupt()
+    recordAndErr(err, "image_decoder", e)
+} catch (e: IllegalStateException) {
+    recordAndErr(FarError.Corrupt(), "image_decoder", e)
+} catch (e: IllegalArgumentException) {
+    recordAndErr(FarError.Unsupported("decode"), "image_decoder", e)
+} catch (e: RuntimeException) {
+    recordAndErr(FarError.Corrupt(), "image_decoder", e)
 }
 
 @PublishedApi
-internal fun mapIoException(e: IOException): FarResult.Err {
+internal fun recordAndErr(
+    err: FarError,
+    area: String,
+    throwable: Throwable? = null,
+    detail: String = "",
+): FarResult.Err {
+    ErrorLogEngine.recordBoundaryFailure(err, area, throwable, detail)
+    return FarResult.Err(err)
+}
+
+@PublishedApi
+internal fun mapIoException(e: IOException, area: String = "io"): FarResult.Err {
     val msg = e.message.orEmpty()
-    return when {
-        "ENOSPC" in msg || "No space left" in msg -> FarResult.Err(FarError.StorageFull(null, null))
-        "EROFS" in msg || "Read-only" in msg -> FarResult.Err(FarError.Io())
-        else -> FarResult.Err(FarError.Io())
+    val err = when {
+        "ENOSPC" in msg || "No space left" in msg -> FarError.StorageFull(null, null)
+        "EROFS" in msg || "Read-only" in msg -> FarError.Io()
+        else -> FarError.Io()
     }
+    return recordAndErr(err, area, e)
 }

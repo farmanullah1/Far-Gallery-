@@ -346,6 +346,9 @@ fun SettingsScreen(
     onOpenOperations: () -> Unit = {},
     simSnapshot: SimServiceStatusSnapshot = UnavailableSimServiceGateway.inspectStatus(),
     onOpenConnections: () -> Unit = {},
+    errorLogOpenCount: Int = 0,
+    errorLogCrashCount: Int = 0,
+    onOpenErrorLog: () -> Unit = {},
     onBackupMediaToFolder: () -> Unit = {},
     onOpenDebugTools: (() -> Unit)? = null,
     onBack: () -> Unit,
@@ -380,7 +383,7 @@ fun SettingsScreen(
     val showPrivacy = matchesSetting("privacy", "data", "ocr", "text", "app lock", "lock", "biometric", "fingerprint", "security", "hidden", "storage", "backup", "export", "import", "cache", "export library data")
     val showConnections = matchesSetting("connections", "sim", "sim service", "vault-secure-app", "companion", "handoff")
     val showActivity = matchesSetting("activity", "history", "operations", "batch", "resize", "rename", "collage", "pdf", "transfer")
-    val showDiagnostics = matchesSetting("diagnostics", "recovery", "logs", "crash", "report", "database")
+    val showDiagnostics = matchesSetting("diagnostics", "error", "error log", "bug", "stack", "recovery", "logs", "crash", "report", "database")
     val showQuarantine = quarantineItems.isNotEmpty() && matchesSetting("quarantine", "unreadable", "corrupt", "skip")
     val showAbout = matchesSetting("about", "offline", "privacy", "app lock", "internet", "version")
     val anyVisible = showRecovery || showDefaults || showAppearance || showLanguage || showPhotos ||
@@ -849,6 +852,40 @@ fun SettingsScreen(
         if (showDiagnostics) {
         item {
             Section(stringResource(R.string.settings_diagnostics)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .clickable(onClick = onOpenErrorLog)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("settings_open_error_log"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.error_log_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            stringResource(R.string.error_log_summary_badge, errorLogOpenCount, errorLogCrashCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                errorLogCrashCount > 0 -> MaterialTheme.colorScheme.error
+                                errorLogOpenCount > 0 -> semantic.warning
+                                else -> semantic.success
+                            },
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.error_log_open_button),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 if (diagEvents.isEmpty() && lastCrash == null) {
                     Text(
                         stringResource(R.string.diagnostics_no_events),
