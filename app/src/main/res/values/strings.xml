@@ -762,4 +762,5 @@
     <string name="error_log_clear_all">Clear all logs</string>
     <string name="error_log_cleared_toast">Error logs cleared</string>
     <string name="error_log_delete_entry">Delete entry</string>
+    <string name="startup_preparing_library">Preparing your gallery…</string>
 </resources>

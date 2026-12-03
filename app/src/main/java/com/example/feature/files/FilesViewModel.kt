@@ -82,7 +82,7 @@ sealed interface FilesEvent {
 
 class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     private val ctx = app
-    private val db = FarDatabase.get(app)
+    private val db: FarDatabase by lazy { FarDatabase.get(app) }
     private val ops = DocumentOps(app.contentResolver)
     private val settings = SettingsStore(app)
 
@@ -110,9 +110,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     private var activeTransferOpId: String? = null
     private var searchJob: Job? = null
     private var pendingRegrantUri: String? = null
-    private val exposedTrees = MutableStateFlow(
-        ExposedDocumentsStore.listExposed(app).map { it.treeUri }.toSet()
-    )
+    private val exposedTrees = MutableStateFlow<Set<String>>(emptySet())
 
     private data class PlaceSources(
         val grants: List<FolderGrant>,
@@ -122,8 +120,12 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     )
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            exposedTrees.value = ExposedDocumentsStore.listExposed(ctx).map { it.treeUri }.toSet()
+        }
         viewModelScope.launch {
-            combine(db.folders().grants(), db.folders().favoriteFolders(), settings.flow, exposedTrees) { grants, favs, s, exposed ->
+            val database = withContext(Dispatchers.IO) { db }
+            combine(database.folders().grants(), database.folders().favoriteFolders(), settings.flow, exposedTrees) { grants, favs, s, exposed ->
                 PlaceSources(grants, favs, s.pinnedFolders, exposed)
             }
                 .catch { emit(PlaceSources(emptyList(), emptyList(), emptyList(), emptySet())) }
@@ -202,17 +204,19 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
 
     override fun toggleExposeGrant(placeId: String) {
         val grant = grantsCache.firstOrNull { it.treeUri == placeId } ?: return
-        val currentlyExposed = ExposedDocumentsStore.isExposed(ctx, grant.treeUri)
-        if (currentlyExposed) {
-            ExposedDocumentsStore.unexposeFolder(ctx, grant.treeUri)
-            _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_unexposed_msg, grant.displayName)))
-        } else {
-            safeParseMediaUri(grant.treeUri)?.let { parsed ->
-                ExposedDocumentsStore.exposeFolder(ctx, parsed, grant.displayName)
-                _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_exposed_msg, grant.displayName)))
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentlyExposed = ExposedDocumentsStore.isExposed(ctx, grant.treeUri)
+            if (currentlyExposed) {
+                ExposedDocumentsStore.unexposeFolder(ctx, grant.treeUri)
+                _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_unexposed_msg, grant.displayName)))
+            } else {
+                safeParseMediaUri(grant.treeUri)?.let { parsed ->
+                    ExposedDocumentsStore.exposeFolder(ctx, parsed, grant.displayName)
+                    _events.tryEmit(FilesEvent.Message(ctx.getString(R.string.files_exposed_msg, grant.displayName)))
+                }
             }
+            exposedTrees.value = ExposedDocumentsStore.listExposed(ctx).map { it.treeUri }.toSet()
         }
-        exposedTrees.value = ExposedDocumentsStore.listExposed(ctx).map { it.treeUri }.toSet()
     }
 
     private fun isCurrentLocationPinned(): Boolean {

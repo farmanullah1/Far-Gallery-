@@ -28,7 +28,7 @@ import kotlin.math.max
 
 /** Offline on-device ML Kit OCR helper for Viewer Live Text and local Search indexing. */
 class OcrIndexer(private val context: Context) {
-    private val db = FarDatabase.get(context)
+    private val db: FarDatabase by lazy { FarDatabase.get(context) }
 
     suspend fun recognizeTextSafe(bitmap: Bitmap): FarResult<String> = withContext(Dispatchers.Default) {
         safeMl(timeoutMs = 15_000L) {

@@ -13,7 +13,11 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.IntentCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -197,6 +201,13 @@ object LocalDiagnostics {
     private const val MAX_BREADCRUMBS = 200
     private const val DIAGNOSTICS_EXPORT_PREFIX = "far_diagnostics_"
     private val lock = Any()
+    private val diagScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun isRobolectric(): Boolean =
+        android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+    private fun shouldRunSync(): Boolean =
+        android.os.Looper.myLooper() != android.os.Looper.getMainLooper() || isRobolectric()
 
     private fun sanitizeToken(raw: String, maxLen: Int = 48): String =
         raw.replace('\n', ' ')
@@ -224,31 +235,49 @@ object LocalDiagnostics {
         detail: String = "",
         recordStructured: Boolean = true,
     ) {
-        runCatching {
-            synchronized(lock) {
-                val f = File(ctx.filesDir, "diagnostics.log")
-                val existing = if (f.exists()) f.readLines() else emptyList()
-                val safeDetail = detail.replace('\n', ' ').replace('\r', ' ').take(80)
-                val entry = "${System.currentTimeMillis()}|${sanitizeToken(code, 24)}|${sanitizeToken(area, 32)}|$safeDetail"
-                val trimmed = (existing + entry).takeLast(MAX_LOG_LINES)
-                f.writeText(trimmed.joinToString("\n"))
+        val appCtx = ctx.applicationContext
+        val task = {
+            runCatching {
+                synchronized(lock) {
+                    val f = File(appCtx.filesDir, "diagnostics.log")
+                    val existing = if (f.exists()) f.readLines() else emptyList()
+                    val safeDetail = detail.replace('\n', ' ').replace('\r', ' ').take(80)
+                    val entry = "${System.currentTimeMillis()}|${sanitizeToken(code, 24)}|${sanitizeToken(area, 32)}|$safeDetail"
+                    val trimmed = (existing + entry).takeLast(MAX_LOG_LINES)
+                    f.writeText(trimmed.joinToString("\n"))
+                }
+                if (recordStructured) {
+                    ErrorLogEngine.recordNonFatal(ctx = appCtx, code = code, area = area, detail = detail)
+                }
             }
-            if (recordStructured) {
-                ErrorLogEngine.recordNonFatal(ctx = ctx, code = code, area = area, detail = detail)
-            }
+            Unit
+        }
+        if (shouldRunSync()) {
+            task()
+        } else {
+            diagScope.launch { task() }
         }
     }
 
     fun recordBreadcrumb(ctx: Context, screen: String, action: String, errorKind: String? = null) {
-        runCatching {
-            synchronized(lock) {
-                val f = File(ctx.filesDir, "breadcrumbs.log")
-                val existing = if (f.exists()) f.readLines() else emptyList()
-                val kind = errorKind?.let { sanitizeToken(it, 24) } ?: "ok"
-                val entry = "${System.currentTimeMillis()}|${sanitizeToken(screen, 32)}|${sanitizeToken(action, 40)}|$kind"
-                val trimmed = (existing + entry).takeLast(MAX_BREADCRUMBS)
-                f.writeText(trimmed.joinToString("\n"))
+        val appCtx = ctx.applicationContext
+        val task = {
+            runCatching {
+                synchronized(lock) {
+                    val f = File(appCtx.filesDir, "breadcrumbs.log")
+                    val existing = if (f.exists()) f.readLines() else emptyList()
+                    val kind = errorKind?.let { sanitizeToken(it, 24) } ?: "ok"
+                    val entry = "${System.currentTimeMillis()}|${sanitizeToken(screen, 32)}|${sanitizeToken(action, 40)}|$kind"
+                    val trimmed = (existing + entry).takeLast(MAX_BREADCRUMBS)
+                    f.writeText(trimmed.joinToString("\n"))
+                }
             }
+            Unit
+        }
+        if (shouldRunSync()) {
+            task()
+        } else {
+            diagScope.launch { task() }
         }
     }
 

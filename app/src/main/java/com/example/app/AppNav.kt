@@ -51,47 +51,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 
 import androidx.compose.foundation.layout.navigationBarsPadding
-
 import androidx.compose.foundation.layout.padding
-
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-
 import androidx.compose.material.icons.Icons
-
 import androidx.compose.material.icons.outlined.WarningAmber
-
 import androidx.compose.material3.AlertDialog
-
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-
 import androidx.compose.material3.MaterialTheme
-
 import androidx.compose.material3.ModalBottomSheet
-
 import androidx.compose.material3.Text
-
 import androidx.compose.material3.TextButton
-
 import androidx.compose.runtime.Composable
-
 import androidx.compose.runtime.DisposableEffect
-
 import androidx.compose.runtime.LaunchedEffect
-
 import androidx.compose.runtime.collectAsState
-
 import androidx.compose.runtime.getValue
-
 import androidx.compose.runtime.mutableIntStateOf
-
 import androidx.compose.runtime.mutableStateOf
-
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-
 import androidx.compose.runtime.rememberCoroutineScope
-
 import androidx.compose.runtime.saveable.rememberSaveable
-
 import androidx.compose.runtime.setValue
 
 import androidx.compose.ui.Alignment
@@ -343,15 +325,41 @@ import java.util.UUID
 
 
 
-@OptIn(ExperimentalMaterial3Api::class)
-
 @Composable
+private fun StartupLoadingSurface() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(FarSpacing.screenPadding)
+            .testTag("startup_loading_surface"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            Text(
+                text = stringResource(R.string.startup_preparing_library),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
-
     val settings by vm.settings.collectAsState()
-
-    val s = settings ?: return
+    val s = settings
+    if (s == null) {
+        FarTheme { StartupLoadingSurface() }
+        return
+    }
 
     val access by vm.access.collectAsState()
 
@@ -392,7 +400,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
 
 
-    LaunchedEffect(s.diskCacheMb) { com.example.core.common.FarCacheManager.applyDiskCacheSize(ctx, s.diskCacheMb) }
+    LaunchedEffect(s.diskCacheMb) {
+        withContext(Dispatchers.IO) {
+            com.example.core.common.FarCacheManager.applyDiskCacheSize(ctx, s.diskCacheMb)
+        }
+    }
 
     FarTheme(
 
@@ -426,7 +438,14 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
         val scope = rememberCoroutineScope()
 
-        val db = remember { FarDatabase.get(ctx) }
+        val dbState by produceState<FarDatabase?>(initialValue = null, ctx) {
+            value = withContext(Dispatchers.IO) { FarDatabase.get(ctx) }
+        }
+        val db = dbState
+        if (db == null) {
+            StartupLoadingSurface()
+            return@FarTheme
+        }
 
         val repo = remember { MediaRepository(ctx.contentResolver) }
 
@@ -4621,9 +4640,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
             DbRecoveryHostScreen(
                 phase = dbRecoveryPhase,
                 onContinueAfterRecovery = {
-                    DbRecoveryEngine.acknowledgeReport(ctx)
-                    gvm.refreshAll()
-                    items.refresh()
+                    scope.launch {
+                        withContext(Dispatchers.IO) { DbRecoveryEngine.acknowledgeReport(ctx) }
+                        gvm.refreshAll()
+                        items.refresh()
+                    }
                 },
                 onDismissBlocked = { DbRecoveryStateBus.reset() },
             )

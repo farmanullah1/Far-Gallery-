@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Looper
+import android.os.StrictMode
 import android.provider.MediaStore
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
@@ -24,6 +25,8 @@ import java.io.StringWriter
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 enum class ErrorCause(val storageKey: String) {
     App("App"),
@@ -816,5 +819,119 @@ object ErrorLogExporter {
         Intent.createChooser(sendIntent, chooserTitle).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+}
+
+/**
+ * Configures debug StrictMode policies without crashing the process (`penaltyDeath` disabled).
+ * Thread & VM violations still log to Logcat via `penaltyLog()` and are captured as non-fatal
+ * deduplicated warnings in [ErrorLogEngine] on a background executor.
+ */
+object StrictModeGuard {
+    private const val COOLDOWN_MS = 10_000L
+    private const val MAX_KEYS = 32
+    private val lock = Any()
+    private val recentSignatures = LinkedHashMap<String, Long>(MAX_KEYS, 0.75f, true)
+
+    private val listenerExecutor: Executor by lazy {
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "far-strictmode").apply { isDaemon = true }
+        }
+    }
+
+    fun install(ctx: Context, isRobolectric: Boolean) {
+        val appCtx = ctx.applicationContext
+        StrictMode.setThreadPolicy(buildThreadPolicy(appCtx, isRobolectric))
+        StrictMode.setVmPolicy(buildVmPolicy(appCtx, isRobolectric))
+    }
+
+    fun buildThreadPolicy(
+        ctx: Context,
+        isRobolectric: Boolean,
+        executor: Executor = listenerExecutor,
+    ): StrictMode.ThreadPolicy {
+        val builder = StrictMode.ThreadPolicy.Builder()
+            .detectDiskReads()
+            .detectDiskWrites()
+            .detectNetwork()
+            .penaltyLog()
+        if (!isRobolectric && Build.VERSION.SDK_INT >= 28) {
+            val appCtx = ctx.applicationContext
+            builder.penaltyListener(executor) { violation ->
+                recordViolation(appCtx, "strict_mode_thread", violation)
+            }
+        }
+        return builder.build()
+    }
+
+    fun buildVmPolicy(
+        ctx: Context,
+        isRobolectric: Boolean,
+        executor: Executor = listenerExecutor,
+    ): StrictMode.VmPolicy {
+        val builder = StrictMode.VmPolicy.Builder()
+            .detectLeakedClosableObjects()
+            .detectLeakedSqlLiteObjects()
+            .detectActivityLeaks()
+            .penaltyLog()
+        if (!isRobolectric && Build.VERSION.SDK_INT >= 28) {
+            val appCtx = ctx.applicationContext
+            builder.penaltyListener(executor) { violation ->
+                recordViolation(appCtx, "strict_mode_vm", violation)
+            }
+        }
+        return builder.build()
+    }
+
+    internal fun resetCooldownForTests() {
+        synchronized(lock) {
+            recentSignatures.clear()
+        }
+    }
+
+    internal fun recordViolation(
+        ctx: Context,
+        area: String,
+        violation: Throwable,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val stack = violation.stackTrace
+        // Prevent any recursive self-logging if an error-log helper triggered StrictMode itself.
+        if (stack.any {
+                it.className.startsWith("com.example.core.common.ErrorLogEngine") ||
+                    it.className.startsWith("com.example.core.common.LocalDiagnostics") ||
+                    it.className.startsWith("com.example.core.common.StrictModeGuard")
+            }
+        ) {
+            return false
+        }
+        val appFrame = stack.firstOrNull { frame ->
+            frame.className.startsWith("com.example.")
+        } ?: stack.firstOrNull()
+        val frameTag = appFrame?.let { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
+        val signature = "$area|${violation.javaClass.simpleName}|$frameTag"
+        synchronized(lock) {
+            val prev = recentSignatures[signature]
+            if (prev != null && nowMs - prev < COOLDOWN_MS) {
+                return false
+            }
+            recentSignatures[signature] = nowMs
+            if (recentSignatures.size > MAX_KEYS) {
+                val oldest = recentSignatures.entries.firstOrNull()?.key
+                if (oldest != null) recentSignatures.remove(oldest)
+            }
+        }
+        val detail = ErrorPrivacyScrubber.scrub("${violation.javaClass.simpleName} at $frameTag", maxLen = 160)
+        ErrorLogEngine.recordNonFatal(
+            ctx = ctx.applicationContext,
+            code = "FG-STRICT",
+            area = area,
+            detail = detail,
+            throwable = violation,
+            severityOverride = ErrorSeverity.Warning,
+            causeOverride = ErrorCause.App,
+            nowMs = nowMs,
+        )
+        return true
     }
 }

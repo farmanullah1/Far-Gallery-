@@ -8,12 +8,22 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.core.app.ApplicationProvider
 import com.example.app.FarApp
 import com.example.app.IncomingRoute
 import com.example.app.IntentRouter
+import com.example.core.common.AppLockGateOverlay
+import com.example.core.common.ErrorLogEngine
+import com.example.core.common.ErrorSeverity
+import com.example.core.common.LocalDiagnostics
+import com.example.core.common.StrictModeGuard
 import com.example.core.database.FarDatabase
 import com.example.feature.gallery.GalleryItem
 import com.example.feature.gallery.GalleryScreen
@@ -26,7 +36,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -197,5 +209,84 @@ class AppStartupRobolectricTest {
             assertNotNull(controller.get())
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test(timeout = 15_000)
+    fun strictModeGuard_buildsNonFatalPolicyAndRecordsDeduplicatedWarning() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        ErrorLogEngine.bindApplicationContext(app)
+        ErrorLogEngine.onRecordHook = null
+        StrictModeGuard.resetCooldownForTests()
+        LocalDiagnostics.clearAll(app)
+
+        try {
+            val threadPolicy = StrictModeGuard.buildThreadPolicy(app, isRobolectric = false)
+            val vmPolicy = StrictModeGuard.buildVmPolicy(app, isRobolectric = false)
+            assertNotNull(threadPolicy)
+            assertNotNull(vmPolicy)
+            assertFalse(threadPolicy.toString().contains("penaltyDeath", ignoreCase = true))
+
+            val simViolation = RuntimeException("DiskReadViolation").apply {
+                stackTrace = arrayOf(
+                    StackTraceElement("com.example.feature.settings.SettingsStore", "read", "SettingsScreen.kt", 123)
+                )
+            }
+            assertTrue(StrictModeGuard.recordViolation(app, "strict_mode_thread", simViolation, nowMs = 10_000L))
+            assertFalse(StrictModeGuard.recordViolation(app, "strict_mode_thread", simViolation, nowMs = 11_000L))
+
+            val recursiveViolation = RuntimeException("Loop").apply {
+                stackTrace = arrayOf(
+                    StackTraceElement("com.example.core.common.ErrorLogEngine", "appendToSpoolSync", "ErrorLogEngine.kt", 590)
+                )
+            }
+            assertFalse(StrictModeGuard.recordViolation(app, "strict_mode_thread", recursiveViolation, nowMs = 30_000L))
+
+            val logged = ErrorLogEngine.readSpool(app)
+            assertEquals(1, logged.size)
+            assertEquals("FG-STRICT", logged.first().errorCode)
+            assertEquals(ErrorSeverity.Warning, logged.first().severity)
+            assertFalse(logged.first().isFatal)
+        } finally {
+            StrictModeGuard.resetCooldownForTests()
+            LocalDiagnostics.clearAll(app)
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun appLockGateOverlay_waitsUntilResumedBeforeAutoPrompting() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this)
+            override val lifecycle: Lifecycle get() = registry
+        }
+        var promptRequests = 0
+
+        composeRule.runOnUiThread {
+            owner.registry.currentState = Lifecycle.State.STARTED
+        }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                FarTheme {
+                    AppLockGateOverlay(
+                        enabled = true,
+                        locked = true,
+                        authMessage = null,
+                        noCredential = false,
+                        onUnlockRequested = { promptRequests++ },
+                        onOpenSecuritySettings = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_lock_overlay").assertIsDisplayed()
+        assertEquals(0, promptRequests)
+
+        composeRule.runOnUiThread {
+            owner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, promptRequests)
     }
 }

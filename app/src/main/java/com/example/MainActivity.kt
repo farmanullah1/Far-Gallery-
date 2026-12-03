@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.StrictMode
 import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,6 +29,7 @@ import com.example.core.common.FarCacheManager
 import com.example.core.common.IncomingMediaResolver
 import com.example.core.common.IncomingResult
 import com.example.core.common.LocalDiagnostics
+import com.example.core.common.StrictModeGuard
 import com.example.core.database.ErrorLogRepository
 import com.example.core.database.FarDatabase
 import com.example.feature.settings.FarSettings
@@ -39,11 +39,13 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -76,23 +78,7 @@ class FarApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         if (BuildConfig.DEBUG) {
-            val threadBuilder = StrictMode.ThreadPolicy.Builder()
-                .detectDiskReads()
-                .detectDiskWrites()
-                .detectNetwork()
-                .penaltyLog()
-            if (!isRobolectric()) {
-                threadBuilder.penaltyDeath()
-            }
-            StrictMode.setThreadPolicy(threadBuilder.build())
-            StrictMode.setVmPolicy(
-                StrictMode.VmPolicy.Builder()
-                    .detectLeakedClosableObjects()
-                    .detectLeakedSqlLiteObjects()
-                    .detectActivityLeaks()
-                    .penaltyLog()
-                    .build()
-            )
+            StrictModeGuard.install(this, isRobolectric = isRobolectric())
         }
         installCrashNote()
         ErrorLogEngine.bindApplicationContext(this)
@@ -237,10 +223,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val access: StateFlow<Access> = _access.asStateFlow()
     private val _safeMode = MutableStateFlow(false)
     val safeMode: StateFlow<Boolean> = _safeMode.asStateFlow()
+    private val _splashTimeoutElapsed = MutableStateFlow(false)
+    val splashReady: StateFlow<Boolean> = combine(settings, _splashTimeoutElapsed) { loadedSettings, timedOut ->
+        loadedSettings != null || timedOut
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             _safeMode.value = CrashLoopTracker.isCrashLoopActive(app)
+        }
+        viewModelScope.launch {
+            delay(1_500L)
+            _splashTimeoutElapsed.value = true
         }
     }
 
@@ -314,7 +308,7 @@ class MainActivity : AppCompatActivity() {
         }
         super.onCreate(savedInstanceState)
         runCatching { enableEdgeToEdge() }
-        splash?.setKeepOnScreenCondition { vm.settings.value == null }
+        splash?.setKeepOnScreenCondition { !vm.splashReady.value }
         if (savedInstanceState == null) vm.handleIntent(intent)
         val startFiles = runCatching {
             intent?.component?.className?.endsWith("FilesLauncher") == true

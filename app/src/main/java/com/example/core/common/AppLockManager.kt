@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
 import com.example.ui.theme.FarIcons
 import com.example.ui.theme.FarSpacing
@@ -226,38 +230,40 @@ object AppLockAuthenticator {
             return
         }
 
-        val executor = ContextCompat.getMainExecutor(activity)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onSuccess()
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    val noCred = errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
-                        errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS
-                    val msg = when {
-                        noCred -> activity.getString(R.string.app_lock_no_credential)
-                        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                            errorCode == BiometricPrompt.ERROR_CANCELED ||
-                            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ->
-                            activity.getString(R.string.app_lock_cancelled)
-                        errString.isNotBlank() -> errString.toString()
-                        else -> activity.getString(R.string.app_lock_unavailable)
-                    }
-                    onError(errorCode, msg, noCred)
-                }
-            },
-        )
         // DEVICE_CREDENTIAL is included in AUTHENTICATORS, so negative button text must NOT be set.
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
-        runCatching { prompt.authenticate(info) }.onFailure { err ->
+        runCatching {
+            val executor = ContextCompat.getMainExecutor(activity)
+            val prompt = BiometricPrompt(
+                activity,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        onSuccess()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        val noCred = errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
+                            errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS
+                        val msg = when {
+                            noCred -> activity.getString(R.string.app_lock_no_credential)
+                            errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ->
+                                activity.getString(R.string.app_lock_cancelled)
+                            errString.isNotBlank() -> errString.toString()
+                            else -> activity.getString(R.string.app_lock_unavailable)
+                        }
+                        onError(errorCode, msg, noCred)
+                    }
+                },
+            )
+            prompt.authenticate(info)
+        }.onFailure { err ->
             LocalDiagnostics.recordEvent(activity, "FG-LOCK-AUTH", "biometric_prompt", err.javaClass.simpleName)
             onError(
                 BiometricPrompt.ERROR_HW_UNAVAILABLE,
@@ -310,13 +316,19 @@ fun AppLockGateOverlay(
         // Consume back presses while the privacy shield is active.
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnUnlockRequested by rememberUpdatedState(onUnlockRequested)
     var autoPromptedForSession by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(enabled, locked) {
+    LaunchedEffect(enabled, locked, lifecycleOwner) {
         if (!enabled || !locked) {
             autoPromptedForSession = false
-        } else if (!autoPromptedForSession) {
-            autoPromptedForSession = true
-            onUnlockRequested()
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (!autoPromptedForSession) {
+                autoPromptedForSession = true
+                currentOnUnlockRequested()
+            }
         }
     }
 

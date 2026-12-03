@@ -757,4 +757,5 @@
     <string name="error_log_clear_all">تمام لاگز صاف کریں</string>
     <string name="error_log_cleared_toast">خرابی کے لاگز صاف ہو گئے</string>
     <string name="error_log_delete_entry">اندراج حذف کریں</string>
+    <string name="startup_preparing_library">آپ کی گیلری تیار ہو رہی ہے…</string>
 </resources>

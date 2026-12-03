@@ -331,7 +331,7 @@ fun FarTheme(
     mode: ThemeMode = ThemeMode.System,
     accent: Color = FarPalette.Slate,
     useDynamicColor: Boolean = false,
-    reduceMotion: Boolean = rememberSystemReducedMotion(),
+    reduceMotion: Boolean = false,
     reduceTransparency: Boolean = false,
     hapticsEnabled: Boolean = true,
     forceDarkSystemBars: Boolean? = null,
