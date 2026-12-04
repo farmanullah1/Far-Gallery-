@@ -10,7 +10,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.database.FarDatabase
@@ -31,6 +34,9 @@ import com.example.feature.duplicates.DupScan
 import com.example.feature.duplicates.DuplicateFinder
 import com.example.feature.editor.EditState
 import com.example.feature.editor.EditorScreen
+import com.example.feature.video.VideoPlayer
+import com.example.feature.viewer.ViewerItem
+import com.example.feature.viewer.ViewerScreen
 import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarTheme
 import kotlinx.coroutines.flow.toList
@@ -274,5 +280,72 @@ class Phase2GalleryExperienceTest {
         // Cancel immediately when no new modifications were made -> exits cleanly without discard dialog
         composeRule.onNodeWithTag("editor_cancel_button").performClick()
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun viewerScreen_threeAdjacentVideosOnlyActivateOpenedVideo() {
+        val activeStateById = mutableMapOf<Long, Boolean>()
+        val items = listOf(
+            ViewerItem(1L, "content://media/external/video/media/1", "Clip 1", null, isVideo = true, isFavorite = false),
+            ViewerItem(2L, "content://media/external/video/media/2", "Clip 2", null, isVideo = true, isFavorite = false),
+            ViewerItem(3L, "content://media/external/video/media/3", "Clip 3", null, isVideo = true, isFavorite = false),
+        )
+
+        composeRule.setContent {
+            FarTheme {
+                ViewerScreen(
+                    items = items,
+                    startIndex = 1,
+                    glass = rememberGlass(),
+                    onClose = {},
+                    onFavorite = {},
+                    onShare = {},
+                    onEdit = {},
+                    onDelete = {},
+                    detailsContent = {},
+                    videoContent = { item, isActive ->
+                        activeStateById[item.id] = isActive
+                    },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals(false, activeStateById[1L])
+        assertEquals(true, activeStateById[2L])
+        assertEquals(false, activeStateById[3L])
+
+        composeRule.onNodeWithTag("viewer_back_button").assertIsDisplayed()
+        composeRule.onRoot().performTouchInput { swipeLeft() }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            activeStateById[3L] == true
+        }
+        assertEquals(false, activeStateById[1L] ?: false)
+        assertEquals(false, activeStateById[2L])
+        assertEquals(true, activeStateById[3L])
+    }
+
+    @Test
+    fun videoPlayer_inactivePageShowsPreviewWithoutActivePlayerControls() {
+        composeRule.setContent {
+            FarTheme {
+                VideoPlayer(
+                    uri = "content://media/external/video/media/99",
+                    glass = rememberGlass(),
+                    resumeMs = null,
+                    onPosition = {},
+                    onFrameGrab = {},
+                    onTrim = {},
+                    onOpenWith = {},
+                    isActive = false,
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("video_inactive_preview").assertIsDisplayed()
+        composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("video_play_pause")).let { nodes ->
+            assertEquals(0, nodes.fetchSemanticsNodes().size)
+        }
     }
 }

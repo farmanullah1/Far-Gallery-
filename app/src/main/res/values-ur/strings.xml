@@ -75,6 +75,14 @@
     <!-- Settings -->
     <string name="settings_title">ترتیبات</string>
     <string name="settings_defaults">Far Gallery کو ڈیفالٹ بنائیں</string>
+    <string name="settings_defaults_guide">ڈیفالٹ سیٹ کرنے کے لیے کسی رول پر ٹیپ کریں۔ اینڈرائیڈ میں گیلری اور ویڈیو کے ڈیفالٹ “Open by default” یا “Open with → Always” سے سیٹ ہوتے ہیں؛ کچھ فونز میں سسٹم Default apps میں بھی گیلری کا آپشن ملتا ہے۔</string>
+    <string name="settings_open_app_defaults">Far Gallery ایپ ڈیفالٹس کھولیں</string>
+    <string name="settings_open_system_defaults">سسٹم ڈیفالٹ ایپس کی ترتیبات کھولیں</string>
+    <string name="settings_default_status_mine">✓ Far Gallery</string>
+    <string name="settings_default_status_ask">ہر بار پوچھیں</string>
+    <string name="settings_default_status_unavailable">دستیاب نہیں</string>
+    <string name="settings_defaults_clear_other_toast">%1$s کی ترتیبات میں “Open by default” → “Clear defaults” دبائیں</string>
+    <string name="settings_defaults_fallback_toast">اینڈرائیڈ ترتیبات → Apps → Far Gallery → Open by default کھولیں</string>
     <string name="settings_appearance">ظاہری شکل</string>
     <string name="settings_photos">تصاویر</string>
     <string name="settings_camera">کیمرہ</string>

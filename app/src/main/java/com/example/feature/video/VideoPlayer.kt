@@ -55,17 +55,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -75,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -91,7 +95,10 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.core.common.AppLockStateHolder
 import com.example.core.common.FarError
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
@@ -126,14 +133,27 @@ fun VideoPlayer(
     onTrim: (Long) -> Unit,
     onOpenWith: () -> Unit,
     modifier: Modifier = Modifier,
+    isActive: Boolean = true,
 ) {
+    var sessionPosMs by rememberSaveable(uri) { mutableStateOf<Long?>(null) }
+
+    if (!isActive) {
+        InactiveVideoPreview(
+            uri = uri,
+            modifier = modifier,
+        )
+        return
+    }
+
     val ctx = LocalContext.current
+    val appLocked by AppLockStateHolder.locked.collectAsState()
     var error by remember(uri) { mutableStateOf<ErrorInfo?>(null) }
     var playing by remember { mutableStateOf(true) }
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var speedIdx by remember { mutableIntStateOf(1) }
     var attempt by remember(uri) { mutableIntStateOf(0) }
+    var appliedResume by remember(uri, attempt) { mutableStateOf(false) }
     var seekFlashLabel by remember { mutableStateOf<String?>(null) }
     var seekFlashSeq by remember { mutableIntStateOf(0) }
 
@@ -144,33 +164,45 @@ fun VideoPlayer(
         }
     }
 
+    val initialResume = sessionPosMs ?: resumeMs
     val player = remember(uri, attempt) {
         runCatching {
-            ExoPlayer.Builder(ctx).build().apply {
-                setMediaItem(MediaItem.fromUri(uri))
-                prepare()
-                resumeMs?.let { seekTo(it) }
-                playWhenReady = true
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(e: PlaybackException) {
-                        LocalDiagnostics.recordEvent(ctx, "FG-VID-${e.errorCodeName}", "video_player", e.errorCodeName)
-                        error = ErrorInfo(
-                            title = "Can't play this video",
-                            whatHappened = "This video uses a codec or profile this device can't play.",
-                            originalsSafe = true,
-                            code = "FG-VID-${e.errorCodeName}",
-                            actions = listOf(
-                                ErrorAction(ctx.getString(R.string.action_retry), true) { error = null; attempt++ },
-                                ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
-                            ),
-                        )
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+            ExoPlayer.Builder(ctx)
+                .setAudioAttributes(audioAttrs, true)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+                .apply {
+                    setMediaItem(MediaItem.fromUri(uri))
+                    prepare()
+                    initialResume?.takeIf { it > 1000L }?.let {
+                        seekTo(it)
+                        appliedResume = true
                     }
+                    playWhenReady = !appLocked
+                    addListener(object : Player.Listener {
+                        override fun onPlayerError(e: PlaybackException) {
+                            LocalDiagnostics.recordEvent(ctx, "FG-VID-${e.errorCodeName}", "video_player", e.errorCodeName)
+                            error = ErrorInfo(
+                                title = "Can't play this video",
+                                whatHappened = "This video uses a codec or profile this device can't play.",
+                                originalsSafe = true,
+                                code = "FG-VID-${e.errorCodeName}",
+                                actions = listOf(
+                                    ErrorAction(ctx.getString(R.string.action_retry), true) { error = null; attempt++ },
+                                    ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
+                                ),
+                            )
+                        }
 
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        playing = isPlaying
-                    }
-                })
-            }
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            playing = isPlaying
+                        }
+                    })
+                }
         }.onFailure { err ->
             LocalDiagnostics.recordEvent(ctx, "FG-VID-INIT", "video_player", err.javaClass.simpleName)
             error = ErrorInfo(
@@ -184,6 +216,20 @@ fun VideoPlayer(
                 ),
             )
         }.getOrNull()
+    }
+    LaunchedEffect(player, resumeMs, sessionPosMs) {
+        val p = player ?: return@LaunchedEffect
+        val target = sessionPosMs ?: resumeMs
+        if (!appliedResume && target != null && target > 1000L && p.currentPosition < 1000L) {
+            runCatching { p.seekTo(target) }
+            appliedResume = true
+        }
+    }
+    LaunchedEffect(player, appLocked) {
+        val p = player ?: return@LaunchedEffect
+        if (appLocked && p.isPlaying) {
+            runCatching { p.pause() }
+        }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(player, lifecycleOwner) {
@@ -199,7 +245,10 @@ fun VideoPlayer(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             player?.let { p ->
-                runCatching { onPosition(p.currentPosition) }
+                val cur = runCatching { p.currentPosition }.getOrDefault(0L)
+                if (cur > 0L) sessionPosMs = cur
+                runCatching { onPosition(cur) }
+                runCatching { p.pause() }
                 runCatching { p.release() }
             }
         }
@@ -344,6 +393,41 @@ fun VideoPlayer(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InactiveVideoPreview(
+    uri: String,
+    modifier: Modifier = Modifier,
+) {
+    val ctx = LocalContext.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .testTag("video_inactive_preview"),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsyncImage(
+            model = remember(uri) { ImageRequest.Builder(ctx).data(uri).crossfade(false).build() },
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(30.dp),
+            )
         }
     }
 }

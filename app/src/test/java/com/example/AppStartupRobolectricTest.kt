@@ -8,6 +8,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -288,5 +290,126 @@ class AppStartupRobolectricTest {
         }
         composeRule.waitForIdle()
         assertEquals(1, promptRequests)
+    }
+
+    @Test(timeout = 15_000)
+    fun defaultApps_manifestMatchesGalleryVideoPickerCameraAndFileSchemes() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val pm = app.packageManager
+        val pkg = app.packageName
+
+        fun resolvedPackages(intent: Intent): Set<String> =
+            pm.queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+
+        assertTrue(pkg in resolvedPackages(com.example.app.DefaultApps.galleryCategoryProbe()))
+        assertTrue(
+            pkg in resolvedPackages(
+                Intent(Intent.ACTION_VIEW).setDataAndType(
+                    android.net.Uri.parse("content://media/external/images/media/1"),
+                    "image/jpeg",
+                )
+            )
+        )
+        assertTrue(
+            pkg in resolvedPackages(
+                Intent(Intent.ACTION_VIEW).setDataAndType(
+                    android.net.Uri.parse("file:///storage/emulated/0/DCIM/photo.jpg"),
+                    "image/jpeg",
+                )
+            )
+        )
+        assertTrue(pkg in resolvedPackages(Intent(Intent.ACTION_VIEW).setType("image/*")))
+
+        assertTrue(
+            pkg in resolvedPackages(
+                Intent(Intent.ACTION_VIEW).setDataAndType(
+                    android.net.Uri.parse("content://media/external/video/media/1"),
+                    "video/mp4",
+                )
+            )
+        )
+        assertTrue(
+            pkg in resolvedPackages(
+                Intent(Intent.ACTION_VIEW).setDataAndType(
+                    android.net.Uri.parse("file:///storage/emulated/0/DCIM/clip.mp4"),
+                    "video/mp4",
+                )
+            )
+        )
+        assertTrue(pkg in resolvedPackages(Intent(Intent.ACTION_VIEW).setType("video/*")))
+
+        assertTrue(pkg in resolvedPackages(Intent(Intent.ACTION_PICK).setType("image/*")))
+        assertTrue(
+            pkg in resolvedPackages(
+                Intent(Intent.ACTION_PICK).setDataAndType(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    "vnd.android.cursor.dir/image",
+                )
+            )
+        )
+        assertTrue(pkg in resolvedPackages(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)))
+        assertTrue(pkg in resolvedPackages(Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE)))
+        assertTrue(pkg in resolvedPackages(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)))
+        assertTrue(pkg in resolvedPackages(Intent(android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA)))
+
+        // Strict offline: never advertise http/https video or image viewing
+        assertFalse(
+            pkg in resolvedPackages(
+                Intent(Intent.ACTION_VIEW).setDataAndType(
+                    android.net.Uri.parse("https://example.com/clip.mp4"),
+                    "video/mp4",
+                )
+            )
+        )
+
+        com.example.app.DefaultRole.entries.forEach { role ->
+            assertTrue(
+                "Expected $pkg to handle ${role.name}",
+                pkg in com.example.app.DefaultApps.queryHandlers(app, role),
+            )
+        }
+
+        val appDefaultsIntent = com.example.app.DefaultApps.farAppDefaultsSettings(app)
+        val expectedAction = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS
+        } else {
+            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+        }
+        assertEquals(expectedAction, appDefaultsIntent.action)
+        assertEquals("package:$pkg", appDefaultsIntent.data?.toString())
+    }
+
+    @Test(timeout = 15_000)
+    fun settingsScreen_triggersOpenAppDefaultsAndRoleFixCallbacks() {
+        var openedAppDefaults = false
+        var fixedRole: com.example.app.DefaultRole? = null
+        composeRule.setContent {
+            FarTheme {
+                com.example.feature.settings.SettingsScreen(
+                    s = com.example.feature.settings.FarSettings(),
+                    ocrCount = 0,
+                    safeMode = false,
+                    onLeaveSafeMode = {},
+                    onChange = {},
+                    onOpenSystemDefaults = {},
+                    onOpenAppDefaults = { openedAppDefaults = true },
+                    onFixDefault = { role, _ -> fixedRole = role },
+                    onClearCache = {},
+                    onDeleteOcrIndex = {},
+                    onManageAccess = {},
+                    onBack = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_default_role_videos").assertIsDisplayed().performClick()
+        assertEquals(com.example.app.DefaultRole.Videos, fixedRole)
+
+        composeRule.onNodeWithTag("settings_list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_open_app_defaults").assertIsDisplayed().performClick()
+        assertTrue(openedAppDefaults)
     }
 }

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.IntentCompat
@@ -182,7 +183,24 @@ object DefaultApps {
         }
     }.getOrDefault(DefaultStatus.NoHandler)
 
+    fun galleryCategoryProbe(): Intent =
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY)
+
+    fun queryHandlers(ctx: Context, role: DefaultRole): List<String> = runCatching {
+        ctx.packageManager
+            .queryIntentActivities(probe(role), PackageManager.MATCH_DEFAULT_ONLY)
+            .mapNotNull { it.activityInfo?.packageName }
+            .distinct()
+    }.getOrDefault(emptyList())
+
     fun appDetails(pkg: String): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+
+    fun farAppDefaultsSettings(ctx: Context): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+        } else {
+            appDetails(ctx.packageName)
+        }
 
     fun systemDefaults(): Intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
 }

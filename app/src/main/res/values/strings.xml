@@ -75,6 +75,14 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_defaults">Make Far Gallery your default</string>
+    <string name="settings_defaults_guide">Tap a role to inspect or set defaults. Android sets gallery and video defaults through “Open by default” or “Open with → Always”; OEM phones may also list Gallery under system Default apps.</string>
+    <string name="settings_open_app_defaults">Open Far Gallery app defaults</string>
+    <string name="settings_open_system_defaults">Open system default-app settings</string>
+    <string name="settings_default_status_mine">✓ Far Gallery</string>
+    <string name="settings_default_status_ask">Ask each time</string>
+    <string name="settings_default_status_unavailable">Unavailable</string>
+    <string name="settings_defaults_clear_other_toast">In %1$s settings, tap “Open by default” → “Clear defaults”</string>
+    <string name="settings_defaults_fallback_toast">Open Android Settings → Apps → Far Gallery → Open by default</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_photos">Photos</string>
     <string name="settings_camera">Camera</string>

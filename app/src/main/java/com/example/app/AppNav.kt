@@ -3349,7 +3349,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                             },
 
-                            videoContent = { item ->
+                            videoContent = { item, isPageActive ->
 
                                 var resumePos by remember(item.uri, s.resumeVideo) { mutableStateOf<Long?>(null) }
 
@@ -3366,6 +3366,8 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                     glass = subGlass,
 
                                     resumeMs = resumePos,
+
+                                    isActive = isPageActive && !appLocked,
 
                                     onPosition = { ms ->
 
@@ -3822,27 +3824,38 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             onChange = { t -> vm.update(t) },
 
                             onOpenSystemDefaults = {
-
                                 runCatching { activity.startActivity(DefaultApps.systemDefaults()) }
-
-                                    .onFailure { toast = "Open Android Settings -> Apps -> Default apps" }
-
+                                    .onFailure { toast = ctx.getString(R.string.settings_defaults_fallback_toast) }
                             },
-
-                            onFixDefault = { _, st ->
-
-                                val intent = when (st) {
-
-                                    is DefaultStatus.Other -> DefaultApps.appDetails(st.packageName)
-
-                                    else -> DefaultApps.systemDefaults()
-
+                            onOpenAppDefaults = {
+                                runCatching { activity.startActivity(DefaultApps.farAppDefaultsSettings(ctx)) }
+                                    .recoverCatching { activity.startActivity(DefaultApps.appDetails(ctx.packageName)) }
+                                    .onFailure { toast = ctx.getString(R.string.settings_defaults_fallback_toast) }
+                            },
+                            onFixDefault = { role, st ->
+                                when (st) {
+                                    is DefaultStatus.Other -> {
+                                        toast = ctx.getString(R.string.settings_defaults_clear_other_toast, st.label)
+                                        runCatching { activity.startActivity(DefaultApps.appDetails(st.packageName)) }
+                                            .onFailure { toast = ctx.getString(R.string.settings_defaults_fallback_toast) }
+                                    }
+                                    DefaultStatus.AskEveryTime, DefaultStatus.Mine -> {
+                                        if (role == com.example.app.DefaultRole.Camera) {
+                                            runCatching { activity.startActivity(DefaultApps.systemDefaults()) }
+                                                .recoverCatching { activity.startActivity(DefaultApps.farAppDefaultsSettings(ctx)) }
+                                                .recoverCatching { activity.startActivity(DefaultApps.appDetails(ctx.packageName)) }
+                                                .onFailure { toast = ctx.getString(R.string.settings_defaults_fallback_toast) }
+                                        } else {
+                                            runCatching { activity.startActivity(DefaultApps.farAppDefaultsSettings(ctx)) }
+                                                .recoverCatching { activity.startActivity(DefaultApps.appDetails(ctx.packageName)) }
+                                                .onFailure { toast = ctx.getString(R.string.settings_defaults_fallback_toast) }
+                                        }
+                                    }
+                                    DefaultStatus.NoHandler -> {
+                                        runCatching { activity.startActivity(DefaultApps.systemDefaults()) }
+                                            .onFailure { toast = ctx.getString(R.string.settings_defaults_fallback_toast) }
+                                    }
                                 }
-
-                                runCatching { activity.startActivity(intent) }
-
-                                    .onFailure { toast = "Open Android Settings -> Apps to set defaults" }
-
                             },
 
                             onClearCache = {

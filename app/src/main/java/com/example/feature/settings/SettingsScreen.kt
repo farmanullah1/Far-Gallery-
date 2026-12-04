@@ -40,9 +40,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -330,6 +334,7 @@ fun SettingsScreen(
     onLeaveSafeMode: () -> Unit,
     onChange: ((FarSettings) -> FarSettings) -> Unit,
     onOpenSystemDefaults: () -> Unit,
+    onOpenAppDefaults: () -> Unit = {},
     onFixDefault: (DefaultRole, DefaultStatus) -> Unit,
     onClearCache: () -> Unit,
     onDeleteOcrIndex: () -> Unit,
@@ -355,9 +360,11 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val semantic = LocalSemanticColors.current
     var diagRefresh by remember { mutableIntStateOf(0) }
+    var defaultsRefreshTick by remember { mutableIntStateOf(0) }
     var diagStatus by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var diagPreviewText by remember { mutableStateOf<String?>(null) }
     var settingsQuery by remember { mutableStateOf("") }
@@ -366,6 +373,15 @@ fun SettingsScreen(
     val lastCrash = remember(diagRefresh) { LocalDiagnostics.readLastCrash(ctx) }
     val lastDbRecovery = remember(diagRefresh) { DbRecoveryEngine.loadLastReport(ctx) }
     val diagEvents = remember(diagRefresh) { LocalDiagnostics.readEvents(ctx) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                defaultsRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     BackHandler(onBack = onBack)
 
     val q = settingsQuery.trim().lowercase()
@@ -468,16 +484,17 @@ fun SettingsScreen(
         item {
             Section(stringResource(R.string.settings_defaults)) {
                 Text(
-                    "Android doesn't have one switch for this. Pick Far Gallery when asked, choose “Always”, or clear the other app's default.",
+                    stringResource(R.string.settings_defaults_guide),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 DefaultRole.entries.forEach { role ->
-                    val st = DefaultApps.status(ctx, role)
+                    val st = remember(defaultsRefreshTick, role) { DefaultApps.status(ctx, role) }
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
+                            .testTag("settings_default_role_${role.name.lowercase()}")
                             .clickable { onFixDefault(role, st) }
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -488,17 +505,30 @@ fun SettingsScreen(
                         }
                         Text(
                             when (st) {
-                                DefaultStatus.Mine -> "✓ Far Gallery"
-                                DefaultStatus.AskEveryTime -> "Ask each time"
+                                DefaultStatus.Mine -> stringResource(R.string.settings_default_status_mine)
+                                DefaultStatus.AskEveryTime -> stringResource(R.string.settings_default_status_ask)
                                 is DefaultStatus.Other -> st.label
-                                DefaultStatus.NoHandler -> "Unavailable"
+                                DefaultStatus.NoHandler -> stringResource(R.string.settings_default_status_unavailable)
                             },
                             color = if (st == DefaultStatus.Mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                TextButton(onOpenSystemDefaults, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                    Text("Open system default-app settings")
+                TextButton(
+                    onClick = onOpenAppDefaults,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("settings_open_app_defaults"),
+                ) {
+                    Text(stringResource(R.string.settings_open_app_defaults))
+                }
+                TextButton(
+                    onClick = onOpenSystemDefaults,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("settings_open_system_defaults"),
+                ) {
+                    Text(stringResource(R.string.settings_open_system_defaults))
                 }
                 Column(
                     Modifier

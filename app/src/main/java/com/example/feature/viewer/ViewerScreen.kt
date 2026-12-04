@@ -130,7 +130,7 @@ fun ViewerScreen(
     onEdit: (ViewerItem) -> Unit,
     onDelete: (ViewerItem) -> Unit,
     detailsContent: @Composable (ViewerItem) -> Unit,
-    videoContent: @Composable (ViewerItem) -> Unit,
+    videoContent: @Composable (item: ViewerItem, isActive: Boolean) -> Unit,
     onAddToAlbum: ((ViewerItem) -> Unit)? = null,
     onCompare: ((ViewerItem) -> Unit)? = null,
     onOpenWith: ((ViewerItem) -> Unit)? = null,
@@ -220,8 +220,9 @@ fun ViewerScreen(
                 .glassSource(glass),
         ) { page ->
             val item = items[page]
+            val isActivePage = page == pager.currentPage && !pager.isScrollInProgress
             if (item.isVideo) {
-                videoContent(item)
+                videoContent(item, isActivePage)
             } else {
                 ZoomableImage(
                     uri = item.uri,
