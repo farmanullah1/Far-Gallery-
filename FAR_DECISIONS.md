@@ -44,6 +44,11 @@ Status: **accepted as a product rule; no format-list approval needed yet**.
 - `P00 context files created (FAR_RULES.md, FAR_PROGRESS.md, FAR_DECISIONS.md)`
 - `diagnostics export prefix made deterministic (far_diagnostics_)`
 
+### New approvals
+- `approved: Far-Gallery <-> Vault-Secure-App external companion integration (protocol v1)` — Far-Gallery sends selected media to Vault-Secure-App (`com.aistudio.simvault.pzxyvw`) via package-scoped `ACTION_SEND`/`ACTION_SEND_MULTIPLE` with `content://` URI grants. Vault encrypts via `MasterVaultCipher`, verifies, stores under exact destination `Far-Gallery`, then Far-Gallery removes the original only after verified acknowledgement.
+- `confirmed: Vault UI = OFF retained` — Far-Gallery's own dormant `core/vault` UI remains disabled. No reactivation of `VaultScreen`, `"vault"` route, `SystemCollection.Vault`, or Settings Vault triggers. Integration is exclusively with the separate Vault-Secure-App APK.
+- `confirmed: Strict offline retained` — No `INTERNET`/`ACCESS_NETWORK_STATE` permission added. `verifyNoInternetPermission` must continue to pass. No `MANAGE_EXTERNAL_STORAGE` or `QUERY_ALL_PACKAGES`.
+
 ## Decision rules
 - Do not rename the app, package or applicationId.
 - Do not add network features, replace the database, add a model-download mechanism, or make major dependency changes without an approval recorded here.

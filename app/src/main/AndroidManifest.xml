@@ -35,6 +35,8 @@
         <intent><action android:name="android.intent.action.EDIT" /><data android:mimeType="image/*" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:mimeType="vnd.android.document/directory" /></intent>
         <intent><action android:name="com.google.ar.lens.LENS_ACTIVITY" /></intent>
+        <!-- Vault-Secure-App companion package for Hide-in-Vault integration -->
+        <package android:name="com.aistudio.simvault.pzxyvw" />
     </queries>
 
     <application

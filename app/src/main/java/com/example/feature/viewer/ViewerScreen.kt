@@ -135,6 +135,7 @@ fun ViewerScreen(
     onCompare: ((ViewerItem) -> Unit)? = null,
     onOpenWith: ((ViewerItem) -> Unit)? = null,
     onPageChanged: ((ViewerItem) -> Unit)? = null,
+    onHideInVault: ((ViewerItem) -> Unit)? = null,
     imageModifier: @Composable (ViewerItem) -> Modifier = { Modifier },
     modifier: Modifier = Modifier,
 ) {
@@ -471,6 +472,11 @@ fun ViewerScreen(
                         }
                         IconButton(onClick = { onDelete(current) }, modifier = Modifier.size(48.dp).testTag("viewer_delete_button")) {
                             Icon(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = Color.White)
+                        }
+                        if (onHideInVault != null) {
+                            IconButton(onClick = { onHideInVault(current) }, modifier = Modifier.size(48.dp).testTag("viewer_hide_in_vault_button")) {
+                                Icon(Icons.Filled.Safe, stringResource(R.string.action_hide_in_vault), tint = Color.White)
+                            }
                         }
                     }
                 }

@@ -57,6 +57,17 @@
     <string name="action_create">بنائیں</string>
     <string name="action_close">بند کریں</string>
     <string name="action_paste">پیسٹ %1$d</string>
+    <string name="action_hide_in_vault">ووٹ میں چھپائیں</string>
+    <string name="action_hide_in_vault_title">منتخب میڈیا کو ووٹ میں چھپائیں</string>
+    <string name="dialog_hide_in_vault_title">SIM سروس ووٹ میں چھپائیں</string>
+    <string name="dialog_hide_in_vault_body">منتخب میڈیا کو encrypt کیا جائے گا اور SIM سروس (Vault-Secure-App) میں منتقل کر دیا جائے گا۔ اصل فائلیں صرف تبGallery سے ہٹائی جائیں گی جب Vault کامیاب امپورٹ کی تصدیق کر دے گا۔</string>
+    <string name="dialog_hide_in_vault_confirm">چھپائیں اور اصل ہٹائیں</string>
+    <string name="dialog_hide_in_vault_cancel">منسوخ کریں</string>
+    <string name="toast_hide_in_vault_sent">Woot میں بھیجا جا رہا ہے…</string>
+    <string name="toast_hide_in_vault_done">%1$d آئٹم Woot میں چھپا دیے گئے</string>
+    <string name="toast_hide_in_vault_partial">%1$d of %2$d آئٹم Woot میں چھپائے گئے</string>
+    <string name="toast_hide_in_vault_failed">Woot امپورٹ ناکام ہوا: %1$s</string>
+    <string name="toast_hide_in_vault_unavailable">SIM سروس ওয়ォল্ট انسٹال نہیں ہے یا اس پروٹوکول کو سپورٹ نہیں کرتا۔</string>
 
     <!-- Albums & Collections -->
     <string name="albums_title">البمز</string>

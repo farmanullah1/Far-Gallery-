@@ -244,7 +244,7 @@ import com.example.feature.gallery.GalleryScreen
 import com.example.feature.onboarding.OnboardingScreen
 import com.example.feature.recovery.DbRecoveryHostScreen
 
-import com.example.core.integration.simservice.UnavailableSimServiceGateway
+import com.example.core.integration.simservice.SimServiceGatewayImpl
 import com.example.core.storage.MediaBackup
 import com.example.feature.connections.ConnectionsScreen
 import com.example.feature.diagnostics.ErrorLogScreen
@@ -454,6 +454,26 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         val videoPosStore = remember { com.example.feature.settings.VideoPositionStore(ctx) }
 
         val gvm: GalleryViewModel = viewModel(factory = GalleryViewModel.factory(ctx.contentResolver, db))
+
+        val farGalleryTransferUseCase = remember(ctx, activity) {
+            com.example.core.integration.fargallery.FarGalleryTransferUseCase(
+                ctx = ctx,
+                activity = activity as androidx.activity.ComponentActivity,
+                gateway = SimServiceGatewayImpl(ctx),
+                scope = scope,
+                onHideResult = { verifiedUris, failed ->
+                    if (verifiedUris.isNotEmpty()) {
+                        trash(verifiedUris)
+                        toast = ctx.getString(R.string.toast_hide_in_vault_done, verifiedUris.size)
+                    }
+                    if (failed > 0) {
+                        toast = ctx.getString(R.string.toast_hide_in_vault_failed, "$failed item(s)")
+                    }
+                    gvm.refreshAll()
+                    items.refresh()
+                }
+            )
+        }
 
         val items = gvm.items.collectAsLazyPagingItems()
         DisposableEffect(owner, gvm, items) {
@@ -1616,6 +1636,13 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                         onOpenSettings = { nav.navigate("settings") },
 
                                                         onClearSelection = { gvm.clearSelection() },
+
+                                                        onHideInVault = { uriStrings ->
+                                                            scope.launch {
+                                                                val uris = uriStrings.mapNotNull { Uri.parse(it) }
+                                                                farGalleryTransferUseCase.hideUris(uris)
+                                                            }
+                                                        },
 
                                                         onToggleGroupSelect = { groupIds ->
 
@@ -3144,6 +3171,12 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             onEdit = { nav.navigate("editor/${Uri.encode(it.uri)}?mediaId=${it.id}") },
 
                             onDelete = { safeParseMediaUri(it.uri)?.let { uri -> trash(listOf(uri)) } },
+                            onHideInVault = { item ->
+                                val uri = safeParseMediaUri(item.uri) ?: return@ViewerScreen
+                                scope.launch {
+                                    farGalleryTransferUseCase.hideUris(listOf(uri))
+                                }
+                            },
 
                             onAddToAlbum = { item -> if (item.id > 0) albumPickerTargets = listOf(item.id) },
 
@@ -3936,7 +3969,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                 }
                             },
                             onOpenOperations = { nav.navigate("operations") },
-                            simSnapshot = UnavailableSimServiceGateway.inspectStatus(),
+                            simSnapshot = SimServiceGatewayImpl(ctx).inspectStatus(),
                             onOpenConnections = { nav.navigate("connections") },
                             errorLogOpenCount = openErrorLogCount,
                             errorLogCrashCount = openErrorLogCrashCount,
@@ -3966,7 +3999,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         onBack = { nav.popBackStack() },
                     ) {
                         ConnectionsScreen(
-                            gateway = UnavailableSimServiceGateway,
+                            gateway = SimServiceGatewayImpl(ctx),
                             onBack = { nav.popBackStack() },
                         )
                     }

@@ -196,6 +196,7 @@ fun GalleryScreen(
     onOpenSettings: (() -> Unit)? = null,
     onClearSelection: (() -> Unit)? = null,
     onToggleGroupSelect: ((Set<Long>) -> Unit)? = null,
+    onHideInVault: ((uriStrings: List<String>) -> Unit)? = null,
     subNav: (@Composable () -> Unit)? = null,
     mediaTileModifier: @Composable (GalleryItem.Media) -> Modifier = { Modifier },
     gridState: LazyGridState = rememberLazyGridState(),
@@ -488,6 +489,7 @@ private fun LibraryTopBar(
     onRequestAccess: () -> Unit,
     onOpenSettings: (() -> Unit)?,
     onClearSelection: (() -> Unit)?,
+    onHideInVault: ((uriStrings: List<String>) -> Unit)? = null,
     subNav: (@Composable () -> Unit)?,
     onScrollTop: () -> Unit,
     modifier: Modifier,
@@ -526,6 +528,24 @@ private fun LibraryTopBar(
                                     Icons.Filled.Close,
                                     stringResource(R.string.cd_close),
                                     tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        if (selectedCount > 0 && onHideInVault != null) {
+                            IconButton(
+                                onClick = {
+                                    val uriStrings = items.itemSnapshotList.items
+                                        .filterIsInstance<GalleryItem.Media>()
+                                        .filter { it.id in selection }
+                                        .mapNotNull { it.uri.takeIf { it.isNotBlank() } }
+                                    onHideInVault(uriStrings)
+                                },
+                                modifier = Modifier.size(48.dp).testTag("hide_in_vault_button"),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Safe,
+                                    stringResource(R.string.action_hide_in_vault),
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }

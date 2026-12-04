@@ -57,6 +57,17 @@
     <string name="action_create">Create</string>
     <string name="action_close">Close</string>
     <string name="action_paste">Paste %1$d</string>
+    <string name="action_hide_in_vault">Hide in Vault</string>
+    <string name="action_hide_in_vault_title">Hide selected media in Vault</string>
+    <string name="dialog_hide_in_vault_title">Hide in SIM Service Vault</string>
+    <string name="dialog_hide_in_vault_body">Selected media will be encrypted and moved to SIM Service (Vault-Secure-App). The originals will be removed from this gallery only after Vault confirms successful import.</string>
+    <string name="dialog_hide_in_vault_confirm">Hide &amp; Remove Originals</string>
+    <string name="dialog_hide_in_vault_cancel">Cancel</string>
+    <string name="toast_hide_in_vault_sent">Sending to Vault…</string>
+    <string name="toast_hide_in_vault_done">%1$d item(s) hidden in Vault</string>
+    <string name="toast_hide_in_vault_partial">%1$d of %2$d item(s) hidden in Vault</string>
+    <string name="toast_hide_in_vault_failed">Vault import failed: %1$s</string>
+    <string name="toast_hide_in_vault_unavailable">SIM Service Vault is not installed or does not support this protocol.</string>
 
     <!-- Albums & Collections -->
     <string name="albums_title">Albums</string>
