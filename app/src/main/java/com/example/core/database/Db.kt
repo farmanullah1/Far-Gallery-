@@ -189,10 +189,13 @@ data class OperationRecord(
     val updatedAt: Long,
 )
 
-/** Per-item operation journal for crash-safe pause/resume across SAF copy/move/export jobs. */
+/** Per-item operation journal for crash-safe pause/resume across SAF copy/move/export and Vault handoff jobs. */
 @Entity(
     tableName = "operation_item",
-    indices = [Index("operationId")],
+    indices = [
+        Index("operationId"),
+        Index("vaultTransferId"),
+    ],
 )
 data class OperationItemEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -202,6 +205,10 @@ data class OperationItemEntity(
     val status: String, // Pending|Done|Failed|Skipped
     val errorCode: String? = null,
     val updatedAt: Long,
+    val vaultTransferId: String? = null,
+    val vaultStatus: String? = null,
+    val sourceDeleteResult: String? = null,
+    val contentSha256: String? = null,
 )
 
 /** Private Vault encrypted media item pointing to an AES-256-GCM blob inside internal app storage. */
@@ -442,6 +449,12 @@ interface OperationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(o: OperationRecord)
 
+    @Query("SELECT * FROM operation WHERE id = :id LIMIT 1")
+    suspend fun get(id: String): OperationRecord?
+
+    @Query("SELECT * FROM operation WHERE type = :type ORDER BY updatedAt DESC LIMIT 1")
+    fun latestOfType(type: String): Flow<OperationRecord?>
+
     @Query("UPDATE operation SET status = 'Interrupted', updatedAt = :now WHERE status IN ('Queued','Running','Paused')")
     suspend fun markInterrupted(now: Long)
 
@@ -466,8 +479,49 @@ interface OperationItemDao {
     @Query("SELECT * FROM operation_item WHERE operationId = :opId ORDER BY id")
     suspend fun forOperation(opId: String): List<OperationItemEntity>
 
+    @Query("SELECT * FROM operation_item WHERE vaultTransferId = :transferId ORDER BY id")
+    suspend fun forVaultTransfer(transferId: String): List<OperationItemEntity>
+
     @Query("UPDATE operation_item SET status = :status, destUri = :destUri, errorCode = :errorCode, updatedAt = :now WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String, destUri: String?, errorCode: String?, now: Long)
+
+    @Query(
+        "UPDATE operation_item SET status = :status, vaultStatus = :vaultStatus, contentSha256 = :sha256, " +
+            "sourceDeleteResult = :sourceDeleteResult, errorCode = :errorCode, updatedAt = :now WHERE id = :id"
+    )
+    suspend fun updateVaultItemResult(
+        id: Long,
+        status: String,
+        vaultStatus: String?,
+        sha256: String?,
+        sourceDeleteResult: String?,
+        errorCode: String?,
+        now: Long,
+    )
+
+    @Query(
+        "UPDATE operation_item SET sourceDeleteResult = :sourceDeleteResult, updatedAt = :now " +
+            "WHERE operationId = :opId AND sourceUri IN (:uris)"
+    )
+    suspend fun updateSourceDeleteForUrisBatch(
+        opId: String,
+        uris: List<String>,
+        sourceDeleteResult: String,
+        now: Long,
+    )
+
+    @androidx.room.Transaction
+    suspend fun updateSourceDeleteForUris(
+        opId: String,
+        uris: List<String>,
+        sourceDeleteResult: String,
+        now: Long,
+    ) {
+        if (uris.isEmpty()) return
+        uris.distinct().chunked(500).forEach { chunk ->
+            updateSourceDeleteForUrisBatch(opId, chunk, sourceDeleteResult, now)
+        }
+    }
 
     @Query("UPDATE operation_item SET status = 'PENDING', errorCode = NULL, updatedAt = :now WHERE operationId = :opId AND status = 'FAILED'")
     suspend fun resetFailedToPending(opId: String, now: Long)
@@ -832,7 +886,7 @@ interface ErrorLogDao {
         IdentityDocEntity::class,
         ErrorLogEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class FarDatabase : RoomDatabase() {
@@ -1082,8 +1136,25 @@ abstract class FarDatabase : RoomDatabase() {
             }
         }
 
-        const val CURRENT_VERSION = 6
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `operation_item` ADD COLUMN `vaultTransferId` TEXT")
+                db.execSQL("ALTER TABLE `operation_item` ADD COLUMN `vaultStatus` TEXT")
+                db.execSQL("ALTER TABLE `operation_item` ADD COLUMN `sourceDeleteResult` TEXT")
+                db.execSQL("ALTER TABLE `operation_item` ADD COLUMN `contentSha256` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_operation_item_vaultTransferId` ON `operation_item` (`vaultTransferId`)")
+            }
+        }
+
+        const val CURRENT_VERSION = 7
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+        )
 
         fun get(ctx: Context): FarDatabase = instance ?: synchronized(this) {
             val appCtx = ctx.applicationContext

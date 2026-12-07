@@ -1,5 +1,6 @@
 package com.example.feature.onboarding
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,10 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -27,6 +30,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +40,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.brand.FarLogo
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
+import com.example.ui.theme.FarMotion
 import com.example.ui.theme.FarSpacing
+import com.example.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.launch
 
 /**
@@ -53,10 +63,12 @@ fun OnboardingScreen(
 ) {
     val pager = rememberPagerState { 3 }
     val scope = rememberCoroutineScope()
+    val glass = rememberGlass()
+    val reduced = LocalReducedMotion.current
     Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .editorialBackdrop()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center,
@@ -75,11 +87,18 @@ fun OnboardingScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     when (page) {
-                        0 -> FarLogo(size = 136.dp)
+                        0 -> Box(
+                            Modifier
+                                .glass(glass, RoundedCornerShape(36.dp), GlassKind.Chip)
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FarLogo(size = 128.dp)
+                        }
                         1 -> Box(
                             Modifier
-                                .size(112.dp)
-                                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(28.dp)),
+                                .size(116.dp)
+                                .glass(glass, RoundedCornerShape(30.dp), GlassKind.Chip),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -91,8 +110,8 @@ fun OnboardingScreen(
                         }
                         else -> Box(
                             Modifier
-                                .size(112.dp)
-                                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(28.dp)),
+                                .size(116.dp)
+                                .glass(glass, RoundedCornerShape(30.dp), GlassKind.Chip),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -127,13 +146,24 @@ fun OnboardingScreen(
                     )
                 }
             }
-            Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.padding(vertical = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 repeat(3) { i ->
+                    val active = i == pager.currentPage
+                    val pillWidth by animateDpAsState(
+                        targetValue = if (active) 24.dp else 8.dp,
+                        animationSpec = FarMotion.spatial(reduced),
+                        label = "onbIndicator$i",
+                    )
                     Box(
                         Modifier
-                            .size(if (i == pager.currentPage) 10.dp else 8.dp)
+                            .width(pillWidth)
+                            .height(8.dp)
                             .background(
-                                if (i == pager.currentPage) MaterialTheme.colorScheme.primary
+                                if (active) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.outlineVariant,
                                 CircleShape,
                             )

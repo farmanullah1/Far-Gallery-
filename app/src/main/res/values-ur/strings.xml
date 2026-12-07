@@ -57,17 +57,31 @@
     <string name="action_create">بنائیں</string>
     <string name="action_close">بند کریں</string>
     <string name="action_paste">پیسٹ %1$d</string>
-    <string name="action_hide_in_vault">ووٹ میں چھپائیں</string>
-    <string name="action_hide_in_vault_title">منتخب میڈیا کو ووٹ میں چھپائیں</string>
-    <string name="dialog_hide_in_vault_title">SIM سروس ووٹ میں چھپائیں</string>
-    <string name="dialog_hide_in_vault_body">منتخب میڈیا کو encrypt کیا جائے گا اور SIM سروس (Vault-Secure-App) میں منتقل کر دیا جائے گا۔ اصل فائلیں صرف تبGallery سے ہٹائی جائیں گی جب Vault کامیاب امپورٹ کی تصدیق کر دے گا۔</string>
+    <string name="action_hide_in_vault">والٹ میں چھپائیں</string>
+    <string name="action_hide_in_vault_title">منتخب میڈیا والٹ میں چھپائیں</string>
+    <string name="dialog_hide_in_vault_title">SIM سروس والٹ میں چھپائیں</string>
+    <string name="dialog_hide_in_vault_body">منتخب میڈیا کو انکرپٹ کر کے SIM سروس (Vault-Secure-App) میں منتقل کیا جائے گا۔ اصل فائلیں گیلری سے صرف تب ہٹائی جائیں گی جب والٹ کامیاب درآمد کی تصدیق کرے گا۔</string>
     <string name="dialog_hide_in_vault_confirm">چھپائیں اور اصل ہٹائیں</string>
     <string name="dialog_hide_in_vault_cancel">منسوخ کریں</string>
-    <string name="toast_hide_in_vault_sent">Woot میں بھیجا جا رہا ہے…</string>
-    <string name="toast_hide_in_vault_done">%1$d آئٹم Woot میں چھپا دیے گئے</string>
-    <string name="toast_hide_in_vault_partial">%1$d of %2$d آئٹم Woot میں چھپائے گئے</string>
-    <string name="toast_hide_in_vault_failed">Woot امپورٹ ناکام ہوا: %1$s</string>
-    <string name="toast_hide_in_vault_unavailable">SIM سروس ওয়ォল্ট انسٹال نہیں ہے یا اس پروٹوکول کو سپورٹ نہیں کرتا۔</string>
+    <string name="toast_hide_in_vault_sent">والٹ میں بھیجا جا رہا ہے…</string>
+    <string name="toast_hide_in_vault_done">%1$d آئٹم والٹ میں چھپا دیے گئے</string>
+    <string name="toast_hide_in_vault_partial">%2$d میں سے %1$d آئٹم والٹ میں چھپا دیے گئے</string>
+    <string name="toast_hide_in_vault_failed">والٹ درآمد ناکام رہا: %1$s</string>
+    <string name="toast_hide_in_vault_unavailable">SIM سروس والٹ انسٹال نہیں ہے یا اس پروٹوکول کو سپورٹ نہیں کرتا۔</string>
+    <string name="dialog_hide_in_vault_count">%1$d آئٹم منتخب</string>
+    <string name="dialog_hide_in_vault_removal_heading">تصدیق شدہ درآمد کے بعد اصل فائل ہٹانے کا طریقہ</string>
+    <string name="dialog_hide_in_vault_mode_trash">اصل فائلیں OS ٹریش میں منتقل کریں</string>
+    <string name="dialog_hide_in_vault_mode_trash_hint">حال ہی میں حذف شدہ سے 30 دن تک بحالی ممکن</string>
+    <string name="dialog_hide_in_vault_mode_delete">اصل فائلیں مستقل طور پر حذف کریں</string>
+    <string name="dialog_hide_in_vault_mode_delete_hint">سسٹم حذف تصدیق کے ذریعے فوری حذف</string>
+    <string name="dialog_hide_in_vault_unavailable_title">Vault-Secure-App دستیاب نہیں</string>
+    <string name="dialog_hide_in_vault_unavailable_not_installed">اس ڈیوائس پر Vault-Secure-App (%1$s) انسٹال نہیں ہے۔ تصاویر یا ویڈیوز کو چھپانے اور انکرپٹ کرنے کے لیے کمپینئن ایپ انسٹال کریں۔</string>
+    <string name="dialog_hide_in_vault_unavailable_unsupported">انسٹال شدہ Vault-Secure-App مطلوبہ پروٹوکول v%1$d سے مطابقت نہیں رکھتا (%2$s)۔ ایپ اپ ڈیٹ کریں یا کنکشنز دیکھیں۔</string>
+    <string name="dialog_hide_in_vault_unavailable_generic">Vault-Secure-App فی الحال دستیاب نہیں ہے (%1$s)۔ کنکشنز میں صورتحال چیک کریں۔</string>
+    <string name="dialog_hide_in_vault_open_connections">کنکشنز کھولیں</string>
+    <string name="toast_hide_in_vault_cancelled">والٹ منتقلی منسوخ کر دی گئی۔ اصل فائلیں گیلری میں محفوظ ہیں۔</string>
+    <string name="toast_hide_in_vault_declined_removal">%1$d آئٹم والٹ میں محفوظ ہو گئے۔ حذف کرنے سے انکار پر اصل فائلیں برقرار رہیں۔</string>
+    <string name="toast_hide_in_vault_no_valid_media">منتخب آئٹمز والٹ میں منتقل نہیں ہو سکتے۔</string>
 
     <!-- Albums & Collections -->
     <string name="albums_title">البمز</string>
@@ -581,7 +595,7 @@
     <string name="db_recovery_continue">جاری رکھیں</string>
     <string name="db_recovery_table_row">%1$s: %2$d بحال · %3$d بحال نہ ہو سکے</string>
     <string name="db_downgrade_title">لائبریری کا نیا ورژن موجود ہے</string>
-    <string name="db_downgrade_body">یہ لائبریری ڈیٹا بیس (v%1$d) Far Gallery کے نئے ورژن نے بنایا ہے۔ کوئی ڈیٹا تبدیل یا حذف نہیں کیا گیا—اسے بحفاظت کھولنے کے لیے ایپ اپ ڈیٹ کریں۔</string>
+    <string name="db_downgrade_body">یہ لائبریری ڈیٹا بیس (v%1$d) Far Gallery کے نئے ورژن نے بنایا ہے (موجودہ ایپ ورژن v%2$d)۔ کوئی ڈیٹا تبدیل یا حذف نہیں کیا گیا—اسے بحفاظت کھولنے کے لیے ایپ اپ ڈیٹ کریں۔</string>
     <string name="db_snapshot_full_title">اپ گریڈ بیک اپ کے لیے جگہ ناکافی ہے</string>
     <string name="db_snapshot_full_body">آپ کے البمز اور ٹیگز کو محفوظ رکھنے کے لیے جگہ کم ہونے پر اپ گریڈ روک دیا گیا ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔</string>
     <string name="settings_recovery_report_button">آخری لائبریری بحالی کی رپورٹ دیکھیں</string>
@@ -655,11 +669,19 @@
     <string name="connections_status_auth_required">تصدیق درکار ہے</string>
     <string name="connections_status_unavailable">دستیاب نہیں</string>
     <string name="connections_status_error">کنکشن کی خرابی</string>
-    <string name="connections_not_configured_body">اس بلڈ میں کوئی کمپینئن کنٹریکٹ ترتیب نہیں دیا گیا۔ گیلری، کیمرہ اور فائلیں بغیر SIM Service کے 100% آف لائن کام کرتی ہیں۔</string>
+    <string name="connections_not_configured_body" formatted="false">اس بلڈ میں کوئی کمپینئن کنٹریکٹ ترتیب نہیں دیا گیا۔ گیلری، کیمرہ اور فائلیں بغیر SIM Service کے 100% آف لائن کام کرتی ہیں۔</string>
+    <string name="connections_ready_body">Vault-Secure-App انسٹال ہے اور پروٹوکول v%1$s کے لیے تصدیق شدہ ہے۔ والٹ منتقلی صارف کی منظوری کے ساتھ مکمل طور پر آف لائن رہتی ہے۔</string>
+    <string name="connections_not_installed_body" formatted="false">اس ڈیوائس پر Vault-Secure-App انسٹال نہیں ہے۔ گیلری، کیمرہ اور فائلیں بغیر کسی رکاوٹ کے 100% آف لائن کام کرتی رہتی ہیں۔</string>
+    <string name="connections_unsupported_body">انسٹال شدہ Vault-Secure-App مطلوبہ پروٹوکول v1 سے مطابقت نہیں رکھتا (%1$s)۔ والٹ فیچر کے لیے ایپ اپ ڈیٹ کریں۔</string>
+    <string name="connections_unavailable_body">Vault-Secure-App غیر فعال یا فی الحال دستیاب نہیں ہے (%1$s)۔</string>
     <string name="connections_open_action">کنکشن کی تفصیلات</string>
     <string name="connections_contract_title">انضمام کا معاہدہ</string>
     <string name="connections_contract_missing">کنٹریکٹ متعین نہیں — اس بلڈ میں کوئی پیکیج آئی ڈی، انٹینٹ یا اینڈ پوائنٹ فعال نہیں ہے۔</string>
     <string name="connections_contract_version">پروٹوکول %1$s</string>
+    <string name="connections_contract_active">پروٹوکول v%1$s فعال · پیکیج %2$s</string>
+    <string name="connections_latest_transfer_title">آخری والٹ منتقلی</string>
+    <string name="connections_latest_transfer_summary">%1$s · %3$d میں سے %2$d تصدیق شدہ</string>
+    <string name="connections_open_operations">کارروائیوں میں دیکھیں</string>
     <string name="connections_security_title">سیکیورٹی اور آف لائن ضمانتیں</string>
     <string name="connections_security_consent">کسی بھی محفوظ منتقلی سے پہلے صارف کی منظوری لازمی ہے</string>
     <string name="connections_security_offline">سخت آف لائن پالیسی نافذ ہے (کوئی انٹرنیٹ اجازت نہیں)</string>

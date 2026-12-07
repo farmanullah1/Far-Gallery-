@@ -12,8 +12,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,10 +26,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PlayArrow
@@ -84,7 +89,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.core.common.LocalDiagnostics
@@ -117,6 +121,19 @@ data class ViewerItem(
     val isVideo: Boolean,
     val isFavorite: Boolean,
 )
+
+internal fun pruneViewerItems(
+    items: List<ViewerItem>,
+    currentIndex: Int,
+    removedUris: Set<String>,
+): Pair<List<ViewerItem>, Int> {
+    if (removedUris.isEmpty() || items.isEmpty()) {
+        return items to if (items.isEmpty()) 0 else currentIndex.coerceIn(0, items.lastIndex)
+    }
+    val remaining = items.filterNot { it.uri in removedUris }
+    val nextIndex = if (remaining.isEmpty()) 0 else currentIndex.coerceIn(0, remaining.lastIndex)
+    return remaining to nextIndex
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -215,12 +232,12 @@ fun ViewerScreen(
             state = pager,
             userScrollEnabled = !zoomed,
             beyondViewportPageCount = 1,
-            key = { items[it].id },
+            key = { idx -> items.getOrNull(idx)?.id ?: "missing_$idx" },
             modifier = Modifier
                 .fillMaxSize()
                 .glassSource(glass),
         ) { page ->
-            val item = items[page]
+            val item = items.getOrNull(page) ?: return@HorizontalPager
             val isActivePage = page == pager.currentPage && !pager.isScrollInProgress
             if (item.isVideo) {
                 videoContent(item, isActivePage)
@@ -409,7 +426,7 @@ fun ViewerScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            itemsIndexed(items, key = { _, it -> it.id }) { idx, thumb ->
+                            itemsIndexed(items, key = { idx, it -> "${it.id}_$idx" }) { idx, thumb ->
                                 val active = idx == pager.currentPage
                                 Box(
                                     Modifier
@@ -440,42 +457,48 @@ fun ViewerScreen(
                         }
                     }
 
-                    Row(
+                    BoxWithConstraints(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = FarSpacing.screenPadding)
                             .glass(glass, RoundedCornerShape(32.dp), GlassKind.Overlay)
-                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(32.dp))
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(32.dp)),
                     ) {
-                        IconButton(onClick = { onShare(current) }, modifier = Modifier.size(48.dp).testTag("viewer_share_button")) {
-                            Icon(Icons.Filled.Share, stringResource(R.string.action_share), tint = Color.White)
-                        }
-                        if (!current.isVideo) {
-                            IconButton(onClick = { onEdit(current) }, modifier = Modifier.size(48.dp).testTag("viewer_edit_button")) {
-                                Icon(Icons.Filled.Edit, stringResource(R.string.action_edit), tint = Color.White)
+                        Row(
+                            Modifier
+                                .widthIn(min = maxWidth)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            IconButton(onClick = { onShare(current) }, modifier = Modifier.size(48.dp).testTag("viewer_share_button")) {
+                                Icon(Icons.Filled.Share, stringResource(R.string.action_share), tint = Color.White)
                             }
-                        }
-                        if (onCompare != null && !current.isVideo && current.id > 0L) {
-                            IconButton(onClick = { onCompare(current) }, modifier = Modifier.size(48.dp).testTag("viewer_compare_button")) {
-                                Icon(Icons.Filled.Compare, stringResource(R.string.viewer_compare), tint = Color.White)
+                            if (!current.isVideo) {
+                                IconButton(onClick = { onEdit(current) }, modifier = Modifier.size(48.dp).testTag("viewer_edit_button")) {
+                                    Icon(Icons.Filled.Edit, stringResource(R.string.action_edit), tint = Color.White)
+                                }
                             }
-                        }
-                        if (onAddToAlbum != null) {
-                            IconButton(onClick = { onAddToAlbum(current) }, modifier = Modifier.size(48.dp).testTag("viewer_album_button")) {
-                                Icon(Icons.Filled.PhotoAlbum, stringResource(R.string.viewer_add_to_album), tint = Color.White)
+                            if (onCompare != null && !current.isVideo && current.id > 0L) {
+                                IconButton(onClick = { onCompare(current) }, modifier = Modifier.size(48.dp).testTag("viewer_compare_button")) {
+                                    Icon(Icons.Filled.Compare, stringResource(R.string.viewer_compare), tint = Color.White)
+                                }
                             }
-                        }
-                        IconButton(onClick = { showDetails = true }, modifier = Modifier.size(48.dp).testTag("viewer_details_button")) {
-                            Icon(Icons.Filled.Info, stringResource(R.string.viewer_details), tint = Color.White)
-                        }
-                        IconButton(onClick = { onDelete(current) }, modifier = Modifier.size(48.dp).testTag("viewer_delete_button")) {
-                            Icon(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = Color.White)
-                        }
-                        if (onHideInVault != null) {
-                            IconButton(onClick = { onHideInVault(current) }, modifier = Modifier.size(48.dp).testTag("viewer_hide_in_vault_button")) {
-                                Icon(Icons.Filled.Safe, stringResource(R.string.action_hide_in_vault), tint = Color.White)
+                            if (onAddToAlbum != null) {
+                                IconButton(onClick = { onAddToAlbum(current) }, modifier = Modifier.size(48.dp).testTag("viewer_album_button")) {
+                                    Icon(Icons.Filled.PhotoAlbum, stringResource(R.string.viewer_add_to_album), tint = Color.White)
+                                }
+                            }
+                            IconButton(onClick = { showDetails = true }, modifier = Modifier.size(48.dp).testTag("viewer_details_button")) {
+                                Icon(Icons.Filled.Info, stringResource(R.string.viewer_details), tint = Color.White)
+                            }
+                            IconButton(onClick = { onDelete(current) }, modifier = Modifier.size(48.dp).testTag("viewer_delete_button")) {
+                                Icon(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = Color.White)
+                            }
+                            if (onHideInVault != null) {
+                                IconButton(onClick = { onHideInVault(current) }, modifier = Modifier.size(48.dp).testTag("viewer_hide_in_vault_button")) {
+                                    Icon(Icons.Filled.Lock, stringResource(R.string.action_hide_in_vault), tint = Color.White)
+                                }
                             }
                         }
                     }
@@ -599,8 +622,18 @@ fun ZoomableImage(
             )
         } else {
             val dragScale = 1f - (dragY / (size.height.coerceAtLeast(1) * 0.4f)).coerceIn(0f, 1f) * 0.15f
-            SubcomposeAsyncImage(
-                model = "$uri#$retryNonce",
+            val imageReq = remember(uri, retryNonce, ctx) {
+                val parsed = safeParseMediaUri(uri)
+                ImageRequest.Builder(ctx)
+                    .data(parsed ?: uri)
+                    .size(2560)
+                    .memoryCacheKey("$uri#$retryNonce")
+                    .diskCacheKey("$uri#$retryNonce")
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = imageReq,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 onError = {
@@ -615,8 +648,6 @@ fun ZoomableImage(
                         translationX = offset.x
                         translationY = offset.y + dragY
                     },
-                loading = { Box(Modifier.size(48.dp)) },
-                error = { Icon(Icons.Filled.BrokenImage, null, tint = Color.White.copy(0.6f)) },
             )
         }
     }

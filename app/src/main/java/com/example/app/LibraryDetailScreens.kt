@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -105,10 +106,15 @@ import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
 import com.example.ui.feedback.GlassToast
 import com.example.ui.feedback.OperationProgressSheet
+import com.example.ui.glass.EditorialGlassCard
+import com.example.ui.glass.FarGlassState
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
-import com.example.ui.glass.FarGlassState
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -185,14 +191,15 @@ fun MediaDetailsSheetContent(
         val lat = exifInfo?.latitude
         val lon = exifInfo?.longitude
         var coordsCopied by remember(item.uri) { mutableStateOf(false) }
+        val glass = rememberGlass()
         if (coords != null && lat != null && lon != null) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(semantic.elevatedSurface, RoundedCornerShape(14.dp))
-                    .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            EditorialGlassCard(
+                glass = glass,
+                shape = RoundedCornerShape(16.dp),
+                kind = GlassKind.Chip,
+                elevated = false,
+                contentPadding = PaddingValues(12.dp),
+                verticalSpacing = 6.dp,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -343,13 +350,13 @@ fun MediaDetailsSheetContent(
                 }
             }
             if (!ocrText.isNullOrBlank()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(semantic.elevatedSurface, RoundedCornerShape(14.dp))
-                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                EditorialGlassCard(
+                    glass = glass,
+                    shape = RoundedCornerShape(16.dp),
+                    kind = GlassKind.Chip,
+                    elevated = false,
+                    contentPadding = PaddingValues(12.dp),
+                    verticalSpacing = 6.dp,
                 ) {
                     Text(ocrText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                     TextButton(
@@ -527,13 +534,14 @@ fun ExcludedFoldersScreen(
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     val ruleByPath = remember(rules) { rules.associateBy { it.relativePath } }
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .editorialBackdrop()
             .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SubCollectionHeader(
             title = stringResource(R.string.collection_excluded),
@@ -544,10 +552,10 @@ fun ExcludedFoldersScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 8.dp)
-                .background(semantic.elevatedSurface, RoundedCornerShape(16.dp))
-                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+                .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip, elevated = false)
                 .padding(14.dp),
         )
         val combined = (allFolders + excluded + rules.map { it.relativePath }).distinct().sorted()
@@ -559,21 +567,22 @@ fun ExcludedFoldersScreen(
             )
         } else {
             LazyColumn(
+                modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(combined, key = { it }) { path ->
                     val rule = ruleByPath[path]
                     val exTimeline = rule?.excludedFromTimeline ?: (path in excluded)
                     val exOcr = rule?.excludedFromOcr ?: false
                     val isHidden = rule?.hidden ?: false
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(semantic.elevatedSurface, RoundedCornerShape(16.dp))
-                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    EditorialGlassCard(
+                        glass = glass,
+                        shape = RoundedCornerShape(18.dp),
+                        kind = GlassKind.Chip,
+                        elevated = false,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        verticalSpacing = 8.dp,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 10.dp))

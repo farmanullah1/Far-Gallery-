@@ -51,6 +51,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.DbRecoveryPhase
 import com.example.core.database.RecoveryReport
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
 import java.text.DateFormat
@@ -64,21 +68,10 @@ fun DbRecoveryHostScreen(
     onDismissBlocked: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-    val bgColor = MaterialTheme.colorScheme.background
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bgColor)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glowColor, bgColor),
-                        radius = size.maxDimension * 0.7f,
-                    )
-                )
-            }
+            .editorialBackdrop()
             .safeDrawingPadding()
             .padding(24.dp),
         contentAlignment = Alignment.Center,
@@ -107,15 +100,13 @@ private fun DbRecoveryProgressCard(
     progress: Float,
     modifier: Modifier = Modifier,
 ) {
-    val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     val clamped = progress.coerceIn(0f, 1f)
     Column(
         modifier = modifier
             .widthIn(max = 480.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(semantic.elevatedSurface)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+            .glass(glass, RoundedCornerShape(24.dp), GlassKind.Sheet)
             .padding(24.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .testTag("db_recovery_progress_card"),
@@ -165,6 +156,7 @@ fun DbRecoverySummaryCard(
     modifier: Modifier = Modifier,
 ) {
     val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     var showDetails by remember { mutableStateOf(false) }
     val numFmt = remember { NumberFormat.getIntegerInstance() }
     val dateFmt = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
@@ -188,9 +180,7 @@ fun DbRecoverySummaryCard(
         modifier = modifier
             .widthIn(max = 520.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(semantic.elevatedSurface)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+            .glass(glass, RoundedCornerShape(24.dp), GlassKind.Sheet)
             .padding(24.dp)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .testTag("db_recovery_summary_card"),
@@ -315,14 +305,12 @@ private fun DbDowngradeCard(
     onAcknowledge: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     Column(
         modifier = modifier
             .widthIn(max = 480.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(semantic.elevatedSurface)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+            .glass(glass, RoundedCornerShape(24.dp), GlassKind.Sheet)
             .padding(24.dp)
             .testTag("db_downgrade_blocked_card"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -353,14 +341,12 @@ private fun DbSnapshotStorageFullCard(
     onAcknowledge: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     Column(
         modifier = modifier
             .widthIn(max = 480.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(semantic.elevatedSurface)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+            .glass(glass, RoundedCornerShape(24.dp), GlassKind.Sheet)
             .padding(24.dp)
             .testTag("db_snapshot_storage_full_card"),
         horizontalAlignment = Alignment.CenterHorizontally,

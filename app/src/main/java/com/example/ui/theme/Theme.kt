@@ -131,7 +131,7 @@ private fun lightSemanticColors(highContrast: Boolean = false) = FarSemanticColo
     warning = if (highContrast) Color(0xFF7D3B00) else Color(0xFFA85700),
     warningContainer = Color(0xFFFEF3E0),
     info = if (highContrast) Color(0xFF003FA3) else Color(0xFF0A66C2),
-    cardBorder = if (highContrast) Color(0xCC000000) else Color(0x1C000000),
+    cardBorder = if (highContrast) Color(0xCC000000) else Color(0x1F1A1C22),
     elevatedSurface = Color(0xFFFFFFFF),
 )
 
@@ -143,42 +143,42 @@ private fun darkSemanticColors(amoled: Boolean, highContrast: Boolean = false) =
     info = if (highContrast) Color(0xFF7AD7FF) else Color(0xFF64B5F6),
     cardBorder = when {
         highContrast -> Color(0xE6FFFFFF)
-        amoled -> Color(0x36FFFFFF)
-        else -> Color(0x28FFFFFF)
+        amoled -> Color(0x3DFFFFFF)
+        else -> Color(0x2DFFFFFF)
     },
     elevatedSurface = when {
         highContrast -> Color(0xFF000000)
-        amoled -> Color(0xFF0E0E12)
-        else -> Color(0xFF1B1B20)
+        amoled -> Color(0xFF0C0D11)
+        else -> Color(0xFF171A22)
     },
 )
 
 private fun lightGlass(highContrast: Boolean = false) = GlassTokens(
-    tint = Color(0xFFFFFFFF).copy(alpha = if (highContrast) 0.98f else 0.80f),
+    tint = Color(0xFFFDFCF9).copy(alpha = if (highContrast) 0.99f else 0.78f),
     tintStrong = Color(0xFFFFFFFF).copy(alpha = if (highContrast) 1.0f else 0.92f),
     borderTop = if (highContrast) Color.Black else Color.White.copy(alpha = 0.98f),
-    borderBottom = if (highContrast) Color.Black else Color.Black.copy(alpha = 0.14f),
-    fallback = if (highContrast) Color.White else Color(0xFFF6F7FA),
+    borderBottom = if (highContrast) Color.Black else Color(0xFF1A1C22).copy(alpha = 0.12f),
+    fallback = if (highContrast) Color.White else Color(0xFFF7F5F0),
     blur = if (highContrast) 0.dp else 24.dp,
     borderWidth = if (highContrast) 1.5.dp else 0.75.dp,
     highContrast = highContrast,
 )
 
 private fun darkGlass(amoled: Boolean = false, highContrast: Boolean = false) = GlassTokens(
-    tint = (if (amoled || highContrast) Color(0xFF08080A) else Color(0xFF1B1B21)).copy(
+    tint = (if (amoled || highContrast) Color(0xFF090A0D) else Color(0xFF171A23)).copy(
         alpha = when {
             highContrast -> 0.98f
-            amoled -> 0.84f
+            amoled -> 0.85f
             else -> 0.78f
         }
     ),
-    tintStrong = (if (amoled || highContrast) Color.Black else Color(0xFF1E1E26)).copy(alpha = if (highContrast) 1.0f else 0.92f),
-    borderTop = if (highContrast) Color.White else Color.White.copy(alpha = if (amoled) 0.50f else 0.42f),
+    tintStrong = (if (amoled || highContrast) Color(0xFF0E1015) else Color(0xFF1E222E)).copy(alpha = if (highContrast) 1.0f else 0.92f),
+    borderTop = if (highContrast) Color.White else Color.White.copy(alpha = if (amoled) 0.48f else 0.40f),
     borderBottom = if (highContrast) Color.White else Color.White.copy(alpha = if (amoled) 0.16f else 0.14f),
     fallback = when {
         highContrast -> Color.Black
-        amoled -> Color(0xFF101014)
-        else -> Color(0xFF1E1E24)
+        amoled -> Color(0xFF0E1015)
+        else -> Color(0xFF1A1D26)
     },
     blur = if (highContrast) 0.dp else 24.dp,
     borderWidth = if (highContrast) 1.5.dp else 0.75.dp,
@@ -195,13 +195,13 @@ private fun lightScheme(accent: Color, highContrast: Boolean = false): ColorSche
         onPrimary = legibleOnAccent(primary),
         primaryContainer = primary.copy(alpha = if (highContrast) 0.18f else 0.14f),
         onPrimaryContainer = if (primary.luminance() > 0.45f) Color(0xFF0B0B0F) else primary,
-        background = if (highContrast) Color.White else Color(0xFFFAFAFC),
-        onBackground = if (highContrast) Color.Black else Color(0xFF0B0B0F),
+        background = if (highContrast) Color.White else Color(0xFFF7F5F0),
+        onBackground = if (highContrast) Color.Black else Color(0xFF111318),
         surface = Color(0xFFFFFFFF),
-        onSurface = if (highContrast) Color.Black else Color(0xFF0B0B0F),
-        surfaceVariant = if (highContrast) Color(0xFFECEEF2) else Color(0xFFEEF0F4),
-        onSurfaceVariant = if (highContrast) Color(0xFF1C1C22) else Color(0xFF4A4A52),
-        outlineVariant = if (highContrast) Color(0xB3000000) else Color(0x20000000),
+        onSurface = if (highContrast) Color.Black else Color(0xFF111318),
+        surfaceVariant = if (highContrast) Color(0xFFECEEF2) else Color(0xFFEDEAE2),
+        onSurfaceVariant = if (highContrast) Color(0xFF1C1C22) else Color(0xFF525660),
+        outlineVariant = if (highContrast) Color(0xB3000000) else Color(0x221A1C22),
         error = if (highContrast) Color(0xFFB00020) else Color(0xFFD93025),
         onError = Color.White,
     )
@@ -214,28 +214,28 @@ private fun darkScheme(accent: Color, amoled: Boolean, highContrast: Boolean = f
         onPrimary = legibleOnAccent(primary),
         primaryContainer = primary.copy(alpha = if (highContrast) 0.32f else 0.24f),
         onPrimaryContainer = Color.White,
-        background = if (amoled || highContrast) Color.Black else Color(0xFF0B0B0F),
-        onBackground = Color.White,
+        background = if (amoled || highContrast) Color.Black else Color(0xFF0A0C10),
+        onBackground = Color(0xFFF4F5F7),
         surface = when {
             highContrast -> Color.Black
             amoled -> Color(0xFF0B0B0E)
-            else -> Color(0xFF17171B)
+            else -> Color(0xFF14171F)
         },
-        onSurface = Color.White,
+        onSurface = Color(0xFFF4F5F7),
         surfaceVariant = when {
             highContrast -> Color(0xFF16161C)
             amoled -> Color(0xFF16161B)
-            else -> Color(0xFF24242A)
+            else -> Color(0xFF1F232E)
         },
         onSurfaceVariant = when {
             highContrast -> Color(0xFFEAEAF0)
             amoled -> Color(0xFFC2C2CA)
-            else -> Color(0xFFBDBDC5)
+            else -> Color(0xFFB3B8C5)
         },
         outlineVariant = when {
             highContrast -> Color(0xCCFFFFFF)
             amoled -> Color(0x3EFFFFFF)
-            else -> Color(0x32FFFFFF)
+            else -> Color(0x30FFFFFF)
         },
         error = if (highContrast) Color(0xFFFF6E68) else Color(0xFFFF453A),
         onError = Color.Black,
@@ -244,9 +244,9 @@ private fun darkScheme(accent: Color, amoled: Boolean, highContrast: Boolean = f
 
 internal fun enforceThemeContrast(base: ColorScheme, dark: Boolean, amoled: Boolean): ColorScheme = when {
     !dark -> base.copy(
-        onBackground = if (base.onBackground.luminance() > 0.35f) Color(0xFF0B0B0F) else base.onBackground,
-        onSurface = if (base.onSurface.luminance() > 0.35f) Color(0xFF0B0B0F) else base.onSurface,
-        onSurfaceVariant = if (base.onSurfaceVariant.luminance() > 0.45f) Color(0xFF4A4A52) else base.onSurfaceVariant,
+        onBackground = if (base.onBackground.luminance() > 0.35f) Color(0xFF111318) else base.onBackground,
+        onSurface = if (base.onSurface.luminance() > 0.35f) Color(0xFF111318) else base.onSurface,
+        onSurfaceVariant = if (base.onSurfaceVariant.luminance() > 0.45f) Color(0xFF525660) else base.onSurfaceVariant,
     )
     amoled -> base.copy(
         background = Color.Black,
@@ -258,24 +258,45 @@ internal fun enforceThemeContrast(base: ColorScheme, dark: Boolean, amoled: Bool
         outlineVariant = Color(0x3EFFFFFF),
     )
     else -> base.copy(
-        onBackground = if (base.onBackground.luminance() < 0.7f) Color.White else base.onBackground,
-        onSurface = if (base.onSurface.luminance() < 0.7f) Color.White else base.onSurface,
-        onSurfaceVariant = if (base.onSurfaceVariant.luminance() < 0.45f) Color(0xFFBDBDC5) else base.onSurfaceVariant,
-        outlineVariant = if (base.outlineVariant.alpha < 0.16f) Color(0x32FFFFFF) else base.outlineVariant,
+        onBackground = if (base.onBackground.luminance() < 0.7f) Color(0xFFF4F5F7) else base.onBackground,
+        onSurface = if (base.onSurface.luminance() < 0.7f) Color(0xFFF4F5F7) else base.onSurface,
+        onSurfaceVariant = if (base.onSurfaceVariant.luminance() < 0.45f) Color(0xFFB3B8C5) else base.onSurfaceVariant,
+        outlineVariant = if (base.outlineVariant.alpha < 0.16f) Color(0x30FFFFFF) else base.outlineVariant,
     )
 }
 
-private val DisplayFont = FontFamily(Font(R.font.space_grotesk, FontWeight.SemiBold), Font(R.font.space_grotesk, FontWeight.Bold))
-private val BodyFont = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal), Font(R.font.plus_jakarta_sans, FontWeight.Medium), Font(R.font.plus_jakarta_sans, FontWeight.SemiBold))
-val MonoFont = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
+private val DisplayFont = FontFamily(
+    Font(R.font.space_grotesk, FontWeight.Medium),
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold),
+)
+private val BodyFont = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+)
+val MonoFont = FontFamily(
+    Font(R.font.jetbrains_mono, FontWeight.Normal),
+    Font(R.font.jetbrains_mono, FontWeight.Medium),
+)
 
 private val FarTypography = Typography(
-    displayLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.5).sp),
-    headlineMedium = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
-    titleMedium = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp),
-    bodyLarge = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp),
+    displayLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.6).sp),
+    displayMedium = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.4).sp),
+    displaySmall = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.3).sp),
+    headlineLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.25).sp),
+    headlineMedium = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp, letterSpacing = (-0.2).sp),
+    headlineSmall = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Medium, fontSize = 18.sp, lineHeight = 24.sp),
+    titleLarge = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
+    titleMedium = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
+    bodyLarge = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp),
     bodyMedium = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp),
+    labelLarge = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp),
     labelMedium = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmall = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.2.sp),
 )
 
 private val FarShapes = Shapes(

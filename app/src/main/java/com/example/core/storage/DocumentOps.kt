@@ -216,7 +216,7 @@ class DocumentOps(private val r: ContentResolver) {
         policy: Collision,
         srcParentDocId: String? = null,
         paused: StateFlow<Boolean>? = null,
-        onItemResult: (item: DocEntry, ok: Boolean, destUri: String?, errorCode: String?) -> Unit = { _, _, _, _ -> },
+        onItemResult: suspend (item: DocEntry, ok: Boolean, destUri: String?, errorCode: String?) -> Unit = { _, _, _, _ -> },
     ): Flow<OpEvent> = flow {
         val skipped = ArrayList<String>()
         val failed = ArrayList<Pair<String, FarError>>()

@@ -27,6 +27,7 @@ import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -200,6 +201,11 @@ class ThemeTileService : TileService() {
         }
         tile.state = if (mode == ThemeMode.System) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
         tile.updateTile()
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     companion object {

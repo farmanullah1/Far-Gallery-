@@ -326,15 +326,13 @@ class FileTransferWorker(
                             if (firstErrCode == null && errCode != null) firstErrCode = errCode
                         }
                     }
-                    kotlinx.coroutines.runBlocking {
-                        db.operationItems().updateStatus(
-                            id = row.id,
-                            status = status,
-                            destUri = destStr,
-                            errorCode = errCode,
-                            now = System.currentTimeMillis(),
-                        )
-                    }
+                    db.operationItems().updateStatus(
+                        id = row.id,
+                        status = status,
+                        destUri = destStr,
+                        errorCode = errCode,
+                        now = System.currentTimeMillis(),
+                    )
                 },
             ).collect { ev ->
                 if (ev is OpEvent.Aborted) {

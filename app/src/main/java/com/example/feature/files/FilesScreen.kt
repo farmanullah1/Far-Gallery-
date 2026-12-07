@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -99,8 +100,10 @@ import com.example.ui.feedback.ErrorCard
 import com.example.ui.feedback.UiState
 import com.example.ui.feedback.skeleton
 import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
 import com.example.ui.glass.glass
 import com.example.ui.glass.glassSource
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
@@ -190,7 +193,7 @@ fun FilesScreen(state: FilesUiState, actions: FilesActions, glass: FarGlassState
         actions.up()
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        BoxWithConstraints(modifier.fillMaxSize().editorialBackdrop()) {
             if (maxWidth >= 840.dp) DesktopLayout(state, actions, glass) else PhoneLayout(state, actions, glass)
         }
     }
@@ -205,14 +208,18 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
     if (state.selectedPlaceId == null) {
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
-                Modifier.fillMaxSize().glassSource(glass),
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 720.dp)
+                    .fillMaxSize()
+                    .glassSource(glass),
                 contentPadding = PaddingValues(
                     top = statusTop + 72.dp,
                     bottom = navBottom + FarSpacing.bottomDockClearance,
                     start = FarSpacing.screenPadding,
                     end = FarSpacing.screenPadding,
                 ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "locations_header") {
                     Text(
@@ -248,6 +255,9 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                 style = MaterialTheme.typography.displayLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
             )
@@ -519,12 +529,12 @@ private fun DesktopLayout(state: FilesUiState, a: FilesActions, glass: FarGlassS
     Row(Modifier.fillMaxSize()) {
         Column(
             Modifier
-                .width(240.dp)
+                .width(248.dp)
                 .fillMaxHeight()
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(0.6f))
+                .glass(glass, RoundedCornerShape(0.dp), GlassKind.Bar, elevated = false)
                 .statusBarsPadding()
                 .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 stringResource(R.string.files_locations),
@@ -955,19 +965,17 @@ private fun PlaceRow(
     onRemove: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     Row(
         Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(semantic.elevatedSurface)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+            .defaultMinSize(minHeight = 58.dp)
+            .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip, elevated = false)
             .clickable(enabled = p.available, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("place_${p.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(p.icon, null, Modifier.size(28.dp), tint = if (p.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {

@@ -41,6 +41,7 @@ import com.example.feature.gallery.GalleryItem
 import com.example.feature.gallery.LibraryZoom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +50,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -383,25 +385,43 @@ internal suspend fun computeMediaStats(
     return MediaLibraryStats(photos, videos, bytes)
 }
 
-private class MediaPagingSource(
+internal class MediaPagingSource(
     private val dataSource: MediaDataSource,
     private val filter: MediaFilter,
     private val sort: SortKey,
     private val desc: Boolean,
 ) : PagingSource<Int, MediaRow>() {
 
-    private val seenIds = java.util.Collections.synchronizedSet(HashSet<Long>())
+    private val lock = Any()
+    private val pageIds = HashMap<Int, Set<Long>>()
 
     override fun getRefreshKey(state: PagingState<Int, MediaRow>): Int? = null
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MediaRow> = withContext(Dispatchers.IO) {
-        val offset = params.key ?: 0
-        if (offset == 0) seenIds.clear()
-        val limit = params.loadSize
+        val offset = (params.key ?: 0).coerceAtLeast(0)
+        val limit = params.loadSize.coerceAtLeast(1)
         when (val r = safeMediaStore(timeoutMs = 15_000L) { dataSource.query(filter, sort, desc, offset, limit) }) {
             is FarResult.Ok -> {
                 val raw = r.value
-                val unique = raw.filter { seenIds.add(it.id) }
+                val unique = synchronized(lock) {
+                    if (params is LoadParams.Refresh && offset == 0) {
+                        pageIds.clear()
+                    }
+                    val seenInOtherPages = HashSet<Long>()
+                    for ((k, ids) in pageIds) {
+                        if (k != offset) seenInOtherPages.addAll(ids)
+                    }
+                    val filtered = ArrayList<MediaRow>(raw.size)
+                    val currentIds = HashSet<Long>(raw.size)
+                    for (row in raw) {
+                        if (seenInOtherPages.add(row.id)) {
+                            filtered += row
+                            currentIds += row.id
+                        }
+                    }
+                    pageIds[offset] = currentIds
+                    filtered
+                }
                 LoadResult.Page(
                     data = unique,
                     prevKey = if (offset == 0) null else (offset - limit).coerceAtLeast(0),
@@ -416,7 +436,7 @@ private class MediaPagingSource(
 class MediaQueryException(val error: FarError) : Exception(error.code)
 
 /* ----------------------------- Gallery ViewModel ----------------------------- */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class GalleryViewModel(
     private val repo: MediaRepository,
     private val db: FarDatabase,
@@ -477,6 +497,7 @@ class GalleryViewModel(
 
     val libraryRows: StateFlow<List<MediaRow>> =
         combine(excludedFolders, refreshNonce) { ex, _ -> ex }
+            .debounce(150L)
             .flatMapLatest { ex ->
                 kotlinx.coroutines.flow.flow {
                     val res = repo.queryAll(MediaFilter(excludedPaths = ex), SortKey.Taken, descending = true)
@@ -493,7 +514,7 @@ class GalleryViewModel(
         Params(f.copy(excludedPaths = ex), s, d, z, n)
     }
 
-    private val baseItems: Flow<PagingData<GalleryItem>> = queryTrigger
+    val items: Flow<PagingData<GalleryItem>> = queryTrigger
         .flatMapLatest { p ->
             repo.pager(p.filter, p.sort, p.desc).map { page ->
                 page.map<MediaRow, GalleryItem> { it.toItem(emptySet()) }.withHeaders(p.zoom, p.sort)
@@ -501,12 +522,6 @@ class GalleryViewModel(
         }
         .catch { emit(PagingData.empty()) }
         .cachedIn(viewModelScope)
-
-    val items: Flow<PagingData<GalleryItem>> = combine(baseItems, favoriteIds) { page, favs ->
-        page.map { item ->
-            if (item is GalleryItem.Media) item.copy(isFavorite = item.id in favs) else item
-        }
-    }.cachedIn(viewModelScope)
 
     init {
         viewModelScope.launch {

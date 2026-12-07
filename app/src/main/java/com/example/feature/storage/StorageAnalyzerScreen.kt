@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -37,7 +38,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,6 +64,11 @@ import com.example.core.media.MediaRow
 import com.example.ui.components.FarFilterPill
 import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
+import com.example.ui.glass.EditorialGlassCard
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarPalette
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
@@ -238,9 +243,11 @@ fun StorageAnalyzerScreen(
     val chosenBytes = chosenRows.sumOf { it.sizeBytes.coerceAtLeast(0L) }
 
     var cardMode by remember { mutableStateOf(0) } // 0=Breakdown, 1=Treemap, 2=Tidy
+    val glass = rememberGlass()
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
+        modifier = Modifier.editorialBackdrop(),
         contentWindowInsets = WindowInsets.navigationBars,
         topBar = {
             FarTopBar(
@@ -252,18 +259,20 @@ fun StorageAnalyzerScreen(
         },
         bottomBar = {
             if (chosenUris.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier
+                Box(
+                    Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .padding(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Column(
                         Modifier
+                            .widthIn(max = 720.dp)
                             .fillMaxWidth()
-                            .padding(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .glass(glass, RoundedCornerShape(24.dp), GlassKind.Bar)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             stringResource(R.string.storage_cleanup_reclaimable, Formatter.formatFileSize(ctx, chosenBytes)),
@@ -288,23 +297,27 @@ fun StorageAnalyzerScreen(
             }
         },
     ) { innerPadding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         LazyColumn(
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
         ) {
             item {
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(semantic.elevatedSurface, RoundedCornerShape(22.dp))
-                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                EditorialGlassCard(
+                    glass = glass,
+                    kind = GlassKind.Chip,
+                    elevated = false,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    verticalSpacing = 8.dp,
+                ) {
                         LazyRow(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -442,7 +455,6 @@ fun StorageAnalyzerScreen(
                         }
                     }
                 }
-            }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -494,9 +506,16 @@ fun StorageAnalyzerScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else semantic.elevatedSurface)
-                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+                            .then(
+                                if (checked) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                } else {
+                                    Modifier.glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip, elevated = false)
+                                }
+                            )
                             .clickable { onPreview(row) }
                             .padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -540,6 +559,7 @@ fun StorageAnalyzerScreen(
                     }
                 }
             }
+        }
         }
     }
 }

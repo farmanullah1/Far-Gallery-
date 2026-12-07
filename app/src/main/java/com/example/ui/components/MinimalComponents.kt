@@ -143,9 +143,9 @@ fun FarFilterPill(
     val haptic = LocalHapticFeedback.current
     val hapticsOn = LocalHapticsEnabled.current
     val bg = when {
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (onDarkSurface) 0.30f else 0.18f)
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = if (onDarkSurface) 0.34f else 0.16f)
         onDarkSurface -> Color.White.copy(alpha = 0.12f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
     }
     val fg = when {
         selected && onDarkSurface -> Color.White
@@ -154,18 +154,18 @@ fun FarFilterPill(
         else -> MaterialTheme.colorScheme.onSurface
     }
     val borderColor = when {
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-        onDarkSurface -> Color.White.copy(alpha = 0.22f)
+        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
+        onDarkSurface -> Color.White.copy(alpha = 0.24f)
         else -> semantic.cardBorder
     }
 
     Box(
         modifier
             .minimumInteractiveComponentSize()
-            .height(34.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .height(36.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(bg)
-            .border(0.75.dp, borderColor, RoundedCornerShape(17.dp))
+            .border(0.75.dp, borderColor, RoundedCornerShape(18.dp))
             .semantics {
                 role = Role.Tab
                 this.selected = selected
@@ -174,7 +174,7 @@ fun FarFilterPill(
                 if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 13.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -182,17 +182,17 @@ fun FarFilterPill(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, null, Modifier.size(14.dp), tint = fg)
+                Icon(leadingIcon, null, Modifier.size(15.dp), tint = fg)
             }
             Text(
                 label,
-                style = MaterialTheme.typography.labelMedium,
+                style = if (selected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
                 color = fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (trailingIcon != null) {
-                Icon(trailingIcon, null, Modifier.size(14.dp), tint = fg)
+                Icon(trailingIcon, null, Modifier.size(15.dp), tint = fg)
             }
         }
     }

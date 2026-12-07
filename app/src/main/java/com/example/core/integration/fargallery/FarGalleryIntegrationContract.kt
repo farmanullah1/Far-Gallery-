@@ -56,8 +56,22 @@ object FarGalleryIntegrationContract {
     const val STATUS_UNSUPPORTED = "UNSUPPORTED"
     const val STATUS_RETRY_REQUIRED = "RETRY_REQUIRED"
 
-    companion object {
-        const val VAULT_PACKAGE = "com.aistudio.simvault.pzxyvw"
-        const val FAR_GALLERY_PACKAGE = "com.aistudio.fargallery.mnpxqv"
-    }
+    const val VAULT_PACKAGE = "com.aistudio.simvault.pzxyvw"
+    const val FAR_GALLERY_PACKAGE = "com.aistudio.fargallery.mnpxqv"
+    const val META_PROTOCOL_VERSION = "com.aistudio.fargallery.PROTOCOL_VERSION"
+
+    // Local Room operation journal constants (not sent on external intent)
+    const val OP_TYPE_VAULT_HIDE = "Vault Hide"
+    const val SOURCE_DELETE_PENDING_TRASH = "PENDING_TRASH"
+    const val SOURCE_DELETE_PENDING_DELETE = "PENDING_DELETE"
+    const val SOURCE_DELETE_TRASHED = "TRASHED"
+    const val SOURCE_DELETE_DELETED = "DELETED"
+    const val SOURCE_DELETE_DECLINED = "DECLINED_BY_USER"
+    const val SOURCE_DELETE_NOT_APPLICABLE = "NOT_APPLICABLE"
+
+    const val ERROR_PROTOCOL_MISMATCH = "PROTOCOL_MISMATCH"
+    const val ERROR_TRANSFER_MISMATCH = "TRANSFER_ID_MISMATCH"
+    const val ERROR_CANCELLED = "USER_CANCELLED"
+    const val ERROR_LAUNCH_FAILED = "LAUNCH_FAILED"
+    const val ERROR_EMPTY_RESULT = "EMPTY_RESULT"
 }

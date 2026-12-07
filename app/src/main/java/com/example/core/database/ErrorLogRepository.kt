@@ -8,6 +8,8 @@ import com.example.core.common.ErrorSeverity
 import com.example.core.common.ErrorStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 fun ErrorLogRecord.toEntity(): ErrorLogEntity = ErrorLogEntity(
     id = id,
@@ -55,10 +57,10 @@ class ErrorLogRepository(
     val openCount: Flow<Int> = dao.openCount()
     val openCrashCount: Flow<Int> = dao.openCrashCount()
 
-    suspend fun flushSpool(): Int {
+    suspend fun flushSpool(): Int = spoolFlushMutex.withLock {
         val pending = ErrorLogEngine.drainSpool(appContext)
         if (pending.isEmpty()) return 0
-        return runCatching {
+        runCatching {
             dao.insertAndTrim(pending.map { it.toEntity() })
             pending.size
         }.getOrElse {
@@ -88,11 +90,15 @@ class ErrorLogRepository(
         dao.clearResolved()
     }
 
-    suspend fun clearAll() {
+    suspend fun clearAll() = spoolFlushMutex.withLock {
         dao.clearAll()
         ErrorLogEngine.clearSpool(appContext)
     }
 
     suspend fun allSnapshot(): List<ErrorLogRecord> =
         dao.allSnapshot().map { it.toRecord() }
+
+    companion object {
+        private val spoolFlushMutex = Mutex()
+    }
 }

@@ -3,6 +3,7 @@ package com.example.feature.editor
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix as AColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -15,6 +16,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
+import com.example.core.common.FarImageSampling
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -94,9 +96,11 @@ import com.example.ui.glass.glass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalHapticsEnabled
 import com.example.ui.theme.LocalSemanticColors
+import com.example.ui.theme.MonoFont
 import com.example.ui.glass.FarGlassState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.math.abs
@@ -270,20 +274,55 @@ fun EditState.matrixValues(): FloatArray {
 }
 
 object EditorEngine {
-    /** Bounded decode (long edge <= maxEdge) so editing never allocates an OOM bitmap by surprise. */
+    /** Bounded decode (long edge <= maxEdge) with OOM step-down and BitmapFactory fallback. */
     suspend fun load(ctx: Context, uri: Uri, maxEdge: Int): FarResult<Bitmap> = withContext(Dispatchers.IO) {
         farCatching {
-            val src = ImageDecoder.createSource(ctx.contentResolver, uri)
-            ImageDecoder.decodeBitmap(src) { d, info, _ ->
-                val longEdge = max(info.size.width, info.size.height)
-                if (longEdge > maxEdge) {
-                    val f = maxEdge.toFloat() / longEdge
-                    d.setTargetSize((info.size.width * f).toInt().coerceAtLeast(1), (info.size.height * f).toInt().coerceAtLeast(1))
-                }
-                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                d.isMutableRequired = false
+            val resolver = ctx.contentResolver
+            val safeMax = maxEdge.coerceAtLeast(320)
+            try {
+                decodeWithImageDecoder(resolver, uri, safeMax)
+            } catch (_: OutOfMemoryError) {
+                decodeWithImageDecoder(resolver, uri, (safeMax / 2).coerceAtLeast(480))
+            } catch (_: Exception) {
+                decodeWithBitmapFactory(resolver, uri, safeMax)
             }
         }
+    }
+
+    private fun decodeWithImageDecoder(resolver: android.content.ContentResolver, uri: Uri, maxEdge: Int): Bitmap {
+        val src = ImageDecoder.createSource(resolver, uri)
+        return ImageDecoder.decodeBitmap(src) { d, info, _ ->
+            val longEdge = max(info.size.width, info.size.height)
+            if (longEdge > maxEdge) {
+                val f = maxEdge.toFloat() / longEdge
+                d.setTargetSize(
+                    (info.size.width * f).toInt().coerceAtLeast(1),
+                    (info.size.height * f).toInt().coerceAtLeast(1),
+                )
+            }
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.isMutableRequired = false
+        }
+    }
+
+    private fun decodeWithBitmapFactory(resolver: android.content.ContentResolver, uri: Uri, maxEdge: Int): Bitmap {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+            ?: throw java.io.IOException("openInputStream returned null")
+        val sampleSize = if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+            FarImageSampling.calculateInSampleSize(
+                srcWidth = boundsOpts.outWidth,
+                srcHeight = boundsOpts.outHeight,
+                reqWidth = maxEdge,
+                reqHeight = maxEdge,
+            )
+        } else 2
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            ?: throw java.io.IOException("BitmapFactory returned null")
     }
 
     fun straightenScale(w: Int, h: Int, deg: Float): Float {
@@ -297,87 +336,109 @@ object EditorEngine {
     }
 
     fun renderGeometryOnly(src: Bitmap, s: EditState, applyCrop: Boolean = true): Bitmap {
+        if (src.isRecycled) return src
+        val noCrop = !applyCrop || (!s.hasCustomCrop() && s.cropRatio == null)
+        if (s.rotationQuarter == 0 && !s.flipH && abs(s.straightenDeg) <= 0.05f && noCrop) {
+            return src
+        }
         val m = Matrix().apply {
             postRotate(90f * s.rotationQuarter)
             if (s.flipH) postScale(-1f, 1f)
         }
         var out = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
-        if (abs(s.straightenDeg) > 0.05f) {
-            val w = out.width
-            val h = out.height
-            val scale = straightenScale(w, h, s.straightenDeg)
-            val straightened = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val sm = Matrix().apply {
-                postTranslate(-w / 2f, -h / 2f)
-                postRotate(s.straightenDeg)
-                postScale(scale, scale)
-                postTranslate(w / 2f, h / 2f)
-            }
-            Canvas(straightened).drawBitmap(out, sm, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-            if (out !== src) out.recycle()
-            out = straightened
-        }
-        if (applyCrop) {
-            if (s.hasCustomCrop()) {
+        try {
+            if (abs(s.straightenDeg) > 0.05f) {
                 val w = out.width
                 val h = out.height
-                val leftPx = (s.cropLeft.coerceIn(0f, 0.9f) * w).roundToInt().coerceIn(0, (w - 1).coerceAtLeast(0))
-                val topPx = (s.cropTop.coerceIn(0f, 0.9f) * h).roundToInt().coerceIn(0, (h - 1).coerceAtLeast(0))
-                val rightPx = (s.cropRight.coerceIn(s.cropLeft + 0.1f, 1f) * w).roundToInt().coerceIn(leftPx + 1, w)
-                val bottomPx = (s.cropBottom.coerceIn(s.cropTop + 0.1f, 1f) * h).roundToInt().coerceIn(topPx + 1, h)
-                val cropped = Bitmap.createBitmap(out, leftPx, topPx, (rightPx - leftPx).coerceAtLeast(1), (bottomPx - topPx).coerceAtLeast(1))
-                if (out !== src) out.recycle()
-                out = cropped
-            } else {
-                s.cropRatio?.let { r ->
+                val scale = straightenScale(w, h, s.straightenDeg)
+                val straightened = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                try {
+                    val sm = Matrix().apply {
+                        postTranslate(-w / 2f, -h / 2f)
+                        postRotate(s.straightenDeg)
+                        postScale(scale, scale)
+                        postTranslate(w / 2f, h / 2f)
+                    }
+                    Canvas(straightened).drawBitmap(out, sm, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                } catch (t: Throwable) {
+                    if (!straightened.isRecycled) straightened.recycle()
+                    throw t
+                }
+                if (out !== src && !out.isRecycled) out.recycle()
+                out = straightened
+            }
+            if (applyCrop) {
+                if (s.hasCustomCrop()) {
                     val w = out.width
                     val h = out.height
-                    val cw: Int
-                    val ch: Int
-                    if (w.toFloat() / h > r) {
-                        ch = h
-                        cw = (h * r).toInt().coerceAtLeast(1)
-                    } else {
-                        cw = w
-                        ch = (w / r).toInt().coerceAtLeast(1)
-                    }
-                    val cropped = Bitmap.createBitmap(out, ((w - cw) / 2).coerceAtLeast(0), ((h - ch) / 2).coerceAtLeast(0), cw, ch)
-                    if (out !== src) out.recycle()
+                    val leftPx = (s.cropLeft.coerceIn(0f, 0.9f) * w).roundToInt().coerceIn(0, (w - 1).coerceAtLeast(0))
+                    val topPx = (s.cropTop.coerceIn(0f, 0.9f) * h).roundToInt().coerceIn(0, (h - 1).coerceAtLeast(0))
+                    val rightPx = (s.cropRight.coerceIn(s.cropLeft + 0.1f, 1f) * w).roundToInt().coerceIn(leftPx + 1, w)
+                    val bottomPx = (s.cropBottom.coerceIn(s.cropTop + 0.1f, 1f) * h).roundToInt().coerceIn(topPx + 1, h)
+                    val cropped = Bitmap.createBitmap(out, leftPx, topPx, (rightPx - leftPx).coerceAtLeast(1), (bottomPx - topPx).coerceAtLeast(1))
+                    if (out !== src && !out.isRecycled) out.recycle()
                     out = cropped
+                } else {
+                    s.cropRatio?.let { r ->
+                        val w = out.width
+                        val h = out.height
+                        val cw: Int
+                        val ch: Int
+                        if (w.toFloat() / h > r) {
+                            ch = h
+                            cw = (h * r).toInt().coerceAtLeast(1)
+                        } else {
+                            cw = w
+                            ch = (w / r).toInt().coerceAtLeast(1)
+                        }
+                        val cropped = Bitmap.createBitmap(out, ((w - cw) / 2).coerceAtLeast(0), ((h - ch) / 2).coerceAtLeast(0), cw, ch)
+                        if (out !== src && !out.isRecycled) out.recycle()
+                        out = cropped
+                    }
                 }
             }
+            return out
+        } catch (t: Throwable) {
+            if (out !== src && !out.isRecycled) out.recycle()
+            throw t
         }
-        return out
     }
 
     fun render(src: Bitmap, s: EditState): Bitmap {
         val out = renderGeometryOnly(src, s, applyCrop = true)
-        val result = Bitmap.createBitmap(out.width, out.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(result)
-        canvas.drawBitmap(
-            out,
-            0f,
-            0f,
-            Paint().apply { colorFilter = ColorMatrixColorFilter(AColorMatrix(s.matrixValues())) },
-        )
-        if (out !== src && out !== result) out.recycle()
-        if (s.vignette > 0.01f) {
-            val radius = max(result.width, result.height) * 0.72f
-            val edgeAlpha = (s.vignette.coerceIn(0f, 1f) * 185).toInt()
-            val edgeColor = android.graphics.Color.argb(edgeAlpha, 0, 0, 0)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    result.width / 2f,
-                    result.height / 2f,
-                    radius.coerceAtLeast(1f),
-                    intArrayOf(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT, edgeColor),
-                    floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
+        var result: Bitmap? = null
+        try {
+            result = Bitmap.createBitmap(out.width, out.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            canvas.drawBitmap(
+                out,
+                0f,
+                0f,
+                Paint().apply { colorFilter = ColorMatrixColorFilter(AColorMatrix(s.matrixValues())) },
+            )
+            if (s.vignette > 0.01f) {
+                val radius = max(result.width, result.height) * 0.72f
+                val edgeAlpha = (s.vignette.coerceIn(0f, 1f) * 185).toInt()
+                val edgeColor = android.graphics.Color.argb(edgeAlpha, 0, 0, 0)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        result.width / 2f,
+                        result.height / 2f,
+                        radius.coerceAtLeast(1f),
+                        intArrayOf(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT, edgeColor),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, result.width.toFloat(), result.height.toFloat(), paint)
             }
-            canvas.drawRect(0f, 0f, result.width.toFloat(), result.height.toFloat(), paint)
+            return result
+        } catch (t: Throwable) {
+            result?.let { if (it !== src && !it.isRecycled) it.recycle() }
+            throw t
+        } finally {
+            if (out !== src && out !== result && !out.isRecycled) out.recycle()
         }
-        return result
     }
 
     fun buildPresetThumbnails(src: Bitmap, thumbSizePx: Int = 72): Map<FilterPreset, ImageBitmap> {
@@ -398,8 +459,37 @@ object EditorEngine {
                 render(mini, state).asImageBitmap()
             }
         } finally {
-            mini.recycle()
+            if (mini !== src && !mini.isRecycled) mini.recycle()
         }
+    }
+
+    private suspend fun renderForExport(
+        ctx: Context,
+        sourceUri: Uri?,
+        fallbackPreview: Bitmap,
+        renderFn: (Bitmap) -> Bitmap,
+    ): Bitmap {
+        if (sourceUri != null) {
+            for (maxEdge in intArrayOf(4096, 2560, 1920)) {
+                val hiRes = try {
+                    (load(ctx, sourceUri, maxEdge) as? FarResult.Ok)?.value
+                } catch (_: OutOfMemoryError) {
+                    null
+                }
+                if (hiRes != null) {
+                    try {
+                        return renderFn(hiRes)
+                    } catch (_: OutOfMemoryError) {
+                        // Retry at a lower resolution under low-memory constraints.
+                    } finally {
+                        if (hiRes !== fallbackPreview && !hiRes.isRecycled) {
+                            hiRes.recycle()
+                        }
+                    }
+                }
+            }
+        }
+        return renderFn(fallbackPreview)
     }
 
     /** Save a high-res COPY to Pictures/Far Gallery. Never touches the original; strips GPS/EXIF by default. */
@@ -411,87 +501,97 @@ object EditorEngine {
         quality: Int = 94,
         stripExif: Boolean = true,
     ): FarResult<Uri> = withContext(Dispatchers.IO) {
-        farCatching {
-            val hiRes = sourceUri?.let { (load(ctx, it, 4096) as? FarResult.Ok)?.value }
-            val srcToRender = hiRes ?: fallbackPreview
-            val bmp = render(srcToRender, s)
-            if (hiRes != null && hiRes !== fallbackPreview) hiRes.recycle()
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "EDIT_${System.currentTimeMillis()}.jpg")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Far Gallery")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-            val r = ctx.contentResolver
-            val out = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw java.io.IOException("insert failed")
-            try {
-                val outStream = r.openOutputStream(out) ?: throw java.io.IOException("output stream unavailable")
-                outStream.use {
-                    if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, it)) throw java.io.IOException("encode failed")
+        try {
+            farCatching {
+                val bmp = renderForExport(ctx, sourceUri, fallbackPreview) { render(it, s) }
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "EDIT_${System.currentTimeMillis()}.jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Far Gallery")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
-                if (!stripExif && sourceUri != null) {
-                    runCatching {
-                        val srcExif = r.openInputStream(sourceUri)?.use { ExifInterface(it) }
-                        r.openFileDescriptor(out, "rw")?.use { pfd ->
-                            val dstExif = ExifInterface(pfd.fileDescriptor)
-                            listOf(
-                                ExifInterface.TAG_MAKE,
-                                ExifInterface.TAG_MODEL,
-                                ExifInterface.TAG_F_NUMBER,
-                                ExifInterface.TAG_EXPOSURE_TIME,
-                                ExifInterface.TAG_FOCAL_LENGTH,
-                                ExifInterface.TAG_DATETIME_ORIGINAL,
-                            ).forEach { tag ->
-                                srcExif?.getAttribute(tag)?.let { v -> dstExif.setAttribute(tag, v) }
+                val r = ctx.contentResolver
+                val out = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw java.io.IOException("insert failed")
+                try {
+                    val outStream = r.openOutputStream(out) ?: throw java.io.IOException("output stream unavailable")
+                    outStream.use {
+                        if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, it)) throw java.io.IOException("encode failed")
+                    }
+                    if (!stripExif && sourceUri != null) {
+                        runCatching {
+                            val srcExif = r.openInputStream(sourceUri)?.use { ExifInterface(it) }
+                            r.openFileDescriptor(out, "rw")?.use { pfd ->
+                                val dstExif = ExifInterface(pfd.fileDescriptor)
+                                listOf(
+                                    ExifInterface.TAG_MAKE,
+                                    ExifInterface.TAG_MODEL,
+                                    ExifInterface.TAG_F_NUMBER,
+                                    ExifInterface.TAG_EXPOSURE_TIME,
+                                    ExifInterface.TAG_FOCAL_LENGTH,
+                                    ExifInterface.TAG_DATETIME_ORIGINAL,
+                                ).forEach { tag ->
+                                    srcExif?.getAttribute(tag)?.let { v -> dstExif.setAttribute(tag, v) }
+                                }
+                                dstExif.saveAttributes()
                             }
-                            dstExif.saveAttributes()
                         }
                     }
+                    r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                    MediaScanner.notifyMediaChanged()
+                } catch (e: Throwable) {
+                    r.delete(out, null, null)
+                    throw e
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
-                r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-                MediaScanner.notifyMediaChanged()
-            } catch (e: Exception) {
-                r.delete(out, null, null)
-                throw e
-            } finally {
-                bmp.recycle()
+                out
             }
-            out
+        } catch (_: OutOfMemoryError) {
+            FarResult.Err(com.example.core.common.FarError.Io(code = "FG-EDIT-OOM"))
         }
     }
 
     fun renderBeforeAfterSplit(src: Bitmap, s: EditState): Bitmap {
         val beforeBmp = renderGeometryOnly(src, s, applyCrop = true)
-        val afterBmp = render(src, s)
-        val w = afterBmp.width.coerceAtLeast(2)
-        val h = afterBmp.height.coerceAtLeast(1)
-        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(result)
-        val splitX = w / 2
-        val rightWidth = (w - splitX).coerceAtLeast(1)
+        var afterBmp: Bitmap? = null
+        var result: Bitmap? = null
+        var beforeSlice: Bitmap? = null
+        var afterSlice: Bitmap? = null
+        try {
+            afterBmp = render(src, s)
+            val w = afterBmp.width.coerceAtLeast(2)
+            val h = afterBmp.height.coerceAtLeast(1)
+            result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            val splitX = w / 2
+            val rightWidth = (w - splitX).coerceAtLeast(1)
 
-        val beforeSlice = Bitmap.createBitmap(beforeBmp, 0, 0, splitX.coerceAtLeast(1), h)
-        val afterSlice = Bitmap.createBitmap(afterBmp, splitX, 0, rightWidth, h)
-        canvas.drawBitmap(beforeSlice, 0f, 0f, null)
-        canvas.drawBitmap(afterSlice, splitX.toFloat(), 0f, null)
-        beforeSlice.recycle()
-        afterSlice.recycle()
+            beforeSlice = Bitmap.createBitmap(beforeBmp, 0, 0, splitX.coerceAtLeast(1), h)
+            afterSlice = Bitmap.createBitmap(afterBmp, splitX, 0, rightWidth, h)
+            canvas.drawBitmap(beforeSlice, 0f, 0f, null)
+            canvas.drawBitmap(afterSlice, splitX.toFloat(), 0f, null)
 
-        val dividerWidth = max(2f, w * 0.004f)
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(140, 0, 0, 0)
-            strokeWidth = dividerWidth + 2f
+            val dividerWidth = max(2f, w * 0.004f)
+            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(140, 0, 0, 0)
+                strokeWidth = dividerWidth + 2f
+            }
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                strokeWidth = dividerWidth
+            }
+            canvas.drawLine(splitX.toFloat(), 0f, splitX.toFloat(), h.toFloat(), shadowPaint)
+            canvas.drawLine(splitX.toFloat(), 0f, splitX.toFloat(), h.toFloat(), linePaint)
+            return result
+        } catch (t: Throwable) {
+            result?.let { if (!it.isRecycled) it.recycle() }
+            throw t
+        } finally {
+            beforeSlice?.let { if (!it.isRecycled) it.recycle() }
+            afterSlice?.let { if (!it.isRecycled) it.recycle() }
+            if (beforeBmp !== src && beforeBmp !== afterBmp && !beforeBmp.isRecycled) beforeBmp.recycle()
+            afterBmp?.let { if (it !== src && !it.isRecycled) it.recycle() }
         }
-        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            strokeWidth = dividerWidth
-        }
-        canvas.drawLine(splitX.toFloat(), 0f, splitX.toFloat(), h.toFloat(), shadowPaint)
-        canvas.drawLine(splitX.toFloat(), 0f, splitX.toFloat(), h.toFloat(), linePaint)
-
-        if (beforeBmp !== src && beforeBmp !== afterBmp) beforeBmp.recycle()
-        if (afterBmp !== src) afterBmp.recycle()
-        return result
     }
 
     /** Save an EXIF-stripped Before/After split JPEG to Pictures/Far Gallery. Never modifies original. */
@@ -503,52 +603,53 @@ object EditorEngine {
         quality: Int = 94,
         stripExif: Boolean = true,
     ): FarResult<Uri> = withContext(Dispatchers.IO) {
-        farCatching {
-            val hiRes = sourceUri?.let { (load(ctx, it, 4096) as? FarResult.Ok)?.value }
-            val srcToRender = hiRes ?: fallbackPreview
-            val bmp = renderBeforeAfterSplit(srcToRender, s)
-            if (hiRes != null && hiRes !== fallbackPreview) hiRes.recycle()
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "SPLIT_${System.currentTimeMillis()}.jpg")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Far Gallery")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-            val r = ctx.contentResolver
-            val out = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw java.io.IOException("insert failed")
-            try {
-                val outStream = r.openOutputStream(out) ?: throw java.io.IOException("output stream unavailable")
-                outStream.use {
-                    if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, it)) throw java.io.IOException("encode failed")
+        try {
+            farCatching {
+                val bmp = renderForExport(ctx, sourceUri, fallbackPreview) { renderBeforeAfterSplit(it, s) }
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "SPLIT_${System.currentTimeMillis()}.jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Far Gallery")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
-                if (!stripExif && sourceUri != null) {
-                    runCatching {
-                        val srcExif = r.openInputStream(sourceUri)?.use { ExifInterface(it) }
-                        r.openFileDescriptor(out, "rw")?.use { pfd ->
-                            val dstExif = ExifInterface(pfd.fileDescriptor)
-                            listOf(
-                                ExifInterface.TAG_MAKE,
-                                ExifInterface.TAG_MODEL,
-                                ExifInterface.TAG_F_NUMBER,
-                                ExifInterface.TAG_EXPOSURE_TIME,
-                                ExifInterface.TAG_FOCAL_LENGTH,
-                                ExifInterface.TAG_DATETIME_ORIGINAL,
-                            ).forEach { tag ->
-                                srcExif?.getAttribute(tag)?.let { v -> dstExif.setAttribute(tag, v) }
+                val r = ctx.contentResolver
+                val out = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw java.io.IOException("insert failed")
+                try {
+                    val outStream = r.openOutputStream(out) ?: throw java.io.IOException("output stream unavailable")
+                    outStream.use {
+                        if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, it)) throw java.io.IOException("encode failed")
+                    }
+                    if (!stripExif && sourceUri != null) {
+                        runCatching {
+                            val srcExif = r.openInputStream(sourceUri)?.use { ExifInterface(it) }
+                            r.openFileDescriptor(out, "rw")?.use { pfd ->
+                                val dstExif = ExifInterface(pfd.fileDescriptor)
+                                listOf(
+                                    ExifInterface.TAG_MAKE,
+                                    ExifInterface.TAG_MODEL,
+                                    ExifInterface.TAG_F_NUMBER,
+                                    ExifInterface.TAG_EXPOSURE_TIME,
+                                    ExifInterface.TAG_FOCAL_LENGTH,
+                                    ExifInterface.TAG_DATETIME_ORIGINAL,
+                                ).forEach { tag ->
+                                    srcExif?.getAttribute(tag)?.let { v -> dstExif.setAttribute(tag, v) }
+                                }
+                                dstExif.saveAttributes()
                             }
-                            dstExif.saveAttributes()
                         }
                     }
+                    r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                    MediaScanner.notifyMediaChanged()
+                } catch (e: Throwable) {
+                    r.delete(out, null, null)
+                    throw e
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
-                r.update(out, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-                MediaScanner.notifyMediaChanged()
-            } catch (e: Exception) {
-                r.delete(out, null, null)
-                throw e
-            } finally {
-                bmp.recycle()
+                out
             }
-            out
+        } catch (_: OutOfMemoryError) {
+            FarResult.Err(com.example.core.common.FarError.Io(code = "FG-EDIT-OOM"))
         }
     }
 }
@@ -652,7 +753,8 @@ fun EditorScreen(
             source != null -> {
                 val active = if (comparing) EditState() else s
                 val applyCropNow = tab != EditTab.Crop && !comparing
-                val displayBitmap = remember(
+                var renderedGeometry by remember(source) { mutableStateOf(source) }
+                LaunchedEffect(
                     source,
                     active.rotationQuarter,
                     active.flipH,
@@ -664,8 +766,18 @@ fun EditorScreen(
                     active.cropBottom,
                     applyCropNow,
                 ) {
-                    EditorEngine.renderGeometryOnly(source, active, applyCrop = applyCropNow)
+                    val next = withContext(Dispatchers.Default) {
+                        runCatching {
+                            if (source.isRecycled) source
+                            else EditorEngine.renderGeometryOnly(source, active, applyCrop = applyCropNow)
+                        }.getOrDefault(source)
+                    }
+                    if (isActive && !next.isRecycled) {
+                        renderedGeometry = next
+                    }
                 }
+                val displayBitmap = renderedGeometry.takeUnless { it.isRecycled } ?: source
+                if (displayBitmap.isRecycled) return@BoxWithConstraints
                 val aspect = (displayBitmap.width.toFloat() / displayBitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.25f, 4f)
                 BoxWithConstraints(
                     Modifier
@@ -997,7 +1109,7 @@ fun EditorScreen(
                                 TextButton(
                                     onClick = { history.commit(s.copy(straightenDeg = 0f)) },
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_reset_straighten"),
-                                ) { Text("0°", color = MaterialTheme.colorScheme.primary) }
+                                ) { Text("0°", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont), color = MaterialTheme.colorScheme.primary) }
                             }
                         }
                     }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +86,7 @@ import com.example.core.common.userTitle
 import com.example.core.database.DbRecoveryEngine
 import com.example.core.database.DbRecoveryPhase
 import com.example.core.database.DbRecoveryStateBus
+import com.example.core.database.RecoveryReport
 import com.example.core.database.OperationRecord
 import com.example.core.database.QuarantineItemEntity
 import com.example.core.integration.simservice.SimServiceStatusSnapshot
@@ -97,6 +100,10 @@ import com.example.ui.components.FarFilterPill
 import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
 import com.example.ui.feedback.ErrorAction
+import com.example.ui.glass.EditorialGlassCard
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarPalette
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
@@ -370,9 +377,29 @@ fun SettingsScreen(
     var settingsQuery by remember { mutableStateOf("") }
     var appLockStatus by remember { mutableStateOf<String?>(null) }
     var appLockNoCredential by remember { mutableStateOf(false) }
-    val lastCrash = remember(diagRefresh) { LocalDiagnostics.readLastCrash(ctx) }
-    val lastDbRecovery = remember(diagRefresh) { DbRecoveryEngine.loadLastReport(ctx) }
-    val diagEvents = remember(diagRefresh) { LocalDiagnostics.readEvents(ctx) }
+    var lastCrash by remember { mutableStateOf<String?>(null) }
+    var lastDbRecovery by remember { mutableStateOf<RecoveryReport?>(null) }
+    var diagEvents by remember { mutableStateOf<List<String>>(emptyList()) }
+    var defaultStatuses by remember {
+        mutableStateOf<Map<DefaultRole, DefaultStatus>>(emptyMap())
+    }
+    LaunchedEffect(ctx, diagRefresh) {
+        val (crash, dbReport, events) = withContext(Dispatchers.IO) {
+            Triple(
+                LocalDiagnostics.readLastCrash(ctx),
+                DbRecoveryEngine.loadLastReport(ctx),
+                LocalDiagnostics.readEvents(ctx),
+            )
+        }
+        lastCrash = crash
+        lastDbRecovery = dbReport
+        diagEvents = events
+    }
+    LaunchedEffect(ctx, defaultsRefreshTick) {
+        defaultStatuses = withContext(Dispatchers.IO) {
+            DefaultRole.entries.associateWith { role -> DefaultApps.status(ctx, role) }
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -408,8 +435,9 @@ fun SettingsScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .editorialBackdrop()
             .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FarTopBar(
             title = stringResource(R.string.settings_title),
@@ -429,14 +457,19 @@ fun SettingsScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             modifier = Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp)
                 .testTag("settings_search_input"),
         )
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().testTag("settings_list"),
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .testTag("settings_list"),
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -489,7 +522,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 DefaultRole.entries.forEach { role ->
-                    val st = remember(defaultsRefreshTick, role) { DefaultApps.status(ctx, role) }
+                    val st = defaultStatuses[role] ?: DefaultStatus.AskEveryTime
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -940,28 +973,37 @@ fun SettingsScreen(
                 val clearedLabel = stringResource(R.string.diagnostics_cleared)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
-                        onClick = { diagPreviewText = LocalDiagnostics.buildReport(ctx) },
+                        onClick = {
+                            scope.launch {
+                                diagPreviewText = withContext(Dispatchers.IO) { LocalDiagnostics.buildReport(ctx) }
+                            }
+                        },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_preview_diagnostics"),
                     ) { Text(stringResource(R.string.diagnostics_preview)) }
                     TextButton(
                         onClick = {
-                            copyPlainTextToClipboard(ctx, "Far Diagnostics", LocalDiagnostics.buildReport(ctx))
-                            diagStatus = copiedLabel
+                            scope.launch {
+                                val report = withContext(Dispatchers.IO) { LocalDiagnostics.buildReport(ctx) }
+                                copyPlainTextToClipboard(ctx, "Far Diagnostics", report)
+                                diagStatus = copiedLabel
+                            }
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_copy_diagnostics"),
                     ) { Text(stringResource(R.string.diagnostics_copy_report)) }
                     TextButton(
                         onClick = {
-                            LocalDiagnostics.clearAll(ctx)
-                            diagRefresh++
-                            diagStatus = clearedLabel
+                            scope.launch {
+                                withContext(Dispatchers.IO) { LocalDiagnostics.clearAll(ctx) }
+                                diagRefresh++
+                                diagStatus = clearedLabel
+                            }
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_clear_diagnostics"),
                     ) { Text(stringResource(R.string.diagnostics_clear_logs)) }
                 }
-                if (lastDbRecovery != null) {
+                lastDbRecovery?.let { report ->
                     TextButton(
-                        onClick = { DbRecoveryStateBus.publish(DbRecoveryPhase.Completed(lastDbRecovery)) },
+                        onClick = { DbRecoveryStateBus.publish(DbRecoveryPhase.Completed(report)) },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_view_db_recovery_report"),
                     ) { Text(stringResource(R.string.settings_recovery_report_button)) }
                 }
@@ -1082,19 +1124,15 @@ fun SettingsScreen(
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
-    val semantic = LocalSemanticColors.current
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(semantic.elevatedSurface, RoundedCornerShape(22.dp))
-                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            content()
-        }
+    val glass = rememberGlass()
+    EditorialGlassCard(
+        glass = glass,
+        kind = GlassKind.Chip,
+        elevated = false,
+        verticalSpacing = 8.dp,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        content()
     }
 }
 

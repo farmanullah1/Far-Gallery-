@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +63,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.common.LocalDiagnostics
 import com.example.core.media.MediaRow
@@ -351,6 +353,8 @@ private fun ComparePane(
         return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
     }
 
+    val currentScale by rememberUpdatedState(scale)
+
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
@@ -360,7 +364,7 @@ private fun ComparePane(
             .pointerInput(row.uri) {
                 detectTapGestures(
                     onDoubleTap = {
-                        if (scale > 1.05f) onTransform(1f, Offset.Zero)
+                        if (currentScale > 1.05f) onTransform(1f, Offset.Zero)
                         else onTransform(2.5f, Offset.Zero)
                     },
                 )
@@ -397,8 +401,16 @@ private fun ComparePane(
                 }
             }
         } else {
-            SubcomposeAsyncImage(
-                model = "${row.uri}#$retryNonce",
+            val paneReq = remember(row.uri, retryNonce, ctx) {
+                ImageRequest.Builder(ctx)
+                    .data(row.uri)
+                    .memoryCacheKey("${row.uri}#$retryNonce")
+                    .diskCacheKey("${row.uri}#$retryNonce")
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = paneReq,
                 contentDescription = row.name,
                 contentScale = ContentScale.Fit,
                 onError = { err ->

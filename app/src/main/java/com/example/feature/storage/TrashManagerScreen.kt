@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -61,8 +62,13 @@ import com.example.R
 import com.example.core.media.MediaRow
 import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
+import com.example.ui.theme.MonoFont
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -87,12 +93,14 @@ fun TrashManagerScreen(
     val totalBytes = remember(rows) { rows.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
     val selectedRows = remember(rows, selection) { rows.filter { it.id in selection } }
 
+    val glass = rememberGlass()
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Column(
             modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .editorialBackdrop()
                 .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
         FarTopBar(
             title = stringResource(R.string.trash_title),
@@ -116,10 +124,10 @@ fun TrashManagerScreen(
         if (rows.isNotEmpty()) {
             Row(
                 Modifier
+                    .widthIn(max = 720.dp)
                     .fillMaxWidth()
                     .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp)
-                    .background(semantic.elevatedSurface, RoundedCornerShape(18.dp))
-                    .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
+                    .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip, elevated = false)
                     .padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -201,7 +209,7 @@ fun TrashManagerScreen(
                         }
                         Text(
                             Formatter.formatShortFileSize(ctx, row.sizeBytes),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                             color = Color.White,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)

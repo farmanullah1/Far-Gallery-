@@ -273,36 +273,46 @@ class VaultRepository(
             val encNum = crypto.encryptString(docNumber.trim())
             val encNotes = notes.trim().takeIf { it.isNotEmpty() }?.let { crypto.encryptString(it) }
 
-            var frontName = prev?.frontFileName
+            val oldFrontName = prev?.frontFileName
+            var frontName = oldFrontName
             var frontIv = prev?.frontIvHex
-            if (clearFront && frontName != null) {
-                File(dir, frontName).delete()
+            var createdFrontFile: File? = null
+            if (clearFront) {
                 frontName = null
                 frontIv = null
             }
             if (newFrontUri != null) {
-                frontName?.let { File(dir, it).delete() }
                 val fName = "id_${id}_front_${now}.bin"
+                val outFile = File(dir, fName)
                 val fRes = ctx.contentResolver.openInputStream(newFrontUri)?.use {
-                    crypto.encryptStreamToFile(it, File(dir, fName))
+                    crypto.encryptStreamToFile(it, outFile)
                 } ?: throw IOException("Could not read front attachment")
+                createdFrontFile = outFile
                 frontName = fName
                 frontIv = fRes.ivHex
             }
 
-            var backName = prev?.backFileName
+            val oldBackName = prev?.backFileName
+            var backName = oldBackName
             var backIv = prev?.backIvHex
-            if (clearBack && backName != null) {
-                File(dir, backName).delete()
+            var createdBackFile: File? = null
+            if (clearBack) {
                 backName = null
                 backIv = null
             }
             if (newBackUri != null) {
-                backName?.let { File(dir, it).delete() }
                 val bName = "id_${id}_back_${now}.bin"
-                val bRes = ctx.contentResolver.openInputStream(newBackUri)?.use {
-                    crypto.encryptStreamToFile(it, File(dir, bName))
-                } ?: throw IOException("Could not read back attachment")
+                val outFile = File(dir, bName)
+                val bRes = runCatching {
+                    ctx.contentResolver.openInputStream(newBackUri)?.use {
+                        crypto.encryptStreamToFile(it, outFile)
+                    } ?: throw IOException("Could not read back attachment")
+                }.getOrElse { err ->
+                    createdFrontFile?.delete()
+                    outFile.delete()
+                    throw err
+                }
+                createdBackFile = outFile
                 backName = bName
                 backIv = bRes.ivHex
             }
@@ -326,7 +336,19 @@ class VaultRepository(
                 createdAt = prev?.createdAt ?: now,
                 updatedAt = now,
             )
-            db.identityDocs().upsert(entity)
+            try {
+                db.identityDocs().upsert(entity)
+            } catch (t: Throwable) {
+                createdFrontFile?.delete()
+                createdBackFile?.delete()
+                throw t
+            }
+            if (oldFrontName != null && oldFrontName != frontName) {
+                runCatching { File(dir, oldFrontName).delete() }
+            }
+            if (oldBackName != null && oldBackName != backName) {
+                runCatching { File(dir, oldBackName).delete() }
+            }
             entity
         }
     }

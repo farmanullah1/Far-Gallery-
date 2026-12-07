@@ -244,9 +244,17 @@ import com.example.feature.gallery.GalleryScreen
 import com.example.feature.onboarding.OnboardingScreen
 import com.example.feature.recovery.DbRecoveryHostScreen
 
+import com.example.core.integration.fargallery.FarGalleryIntegrationContract
+import com.example.core.integration.fargallery.FarGalleryTransferUseCase
+import com.example.core.integration.fargallery.VaultDispatchResult
+import com.example.core.integration.fargallery.VaultRemovalMode
+import com.example.core.integration.simservice.SimServiceConnectionState
 import com.example.core.integration.simservice.SimServiceGatewayImpl
+import com.example.core.integration.simservice.SimServiceStatusSnapshot
 import com.example.core.storage.MediaBackup
 import com.example.feature.connections.ConnectionsScreen
+import com.example.feature.connections.VaultHideConfirmDialog
+import com.example.feature.connections.VaultUnavailableDialog
 import com.example.feature.diagnostics.ErrorLogScreen
 import com.example.feature.operations.OperationsScreen
 import com.example.feature.settings.SettingsScreen
@@ -268,6 +276,7 @@ import com.example.feature.video.VideoTrimmer
 import com.example.feature.viewer.CompareScreen
 
 import com.example.feature.viewer.ViewerItem
+import com.example.feature.viewer.pruneViewerItems
 
 import com.example.feature.viewer.ViewerScreen
 
@@ -316,6 +325,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 import org.json.JSONObject
+
+import java.io.File
 
 import java.time.LocalDate
 
@@ -455,27 +466,16 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
         val gvm: GalleryViewModel = viewModel(factory = GalleryViewModel.factory(ctx.contentResolver, db))
 
-        val farGalleryTransferUseCase = remember(ctx, activity) {
-            com.example.core.integration.fargallery.FarGalleryTransferUseCase(
+        val items = gvm.items.collectAsLazyPagingItems()
+
+        val simGateway = remember(ctx) { SimServiceGatewayImpl(ctx) }
+        val farGalleryTransferUseCase = remember(ctx, db, simGateway) {
+            FarGalleryTransferUseCase(
                 ctx = ctx,
-                activity = activity as androidx.activity.ComponentActivity,
-                gateway = SimServiceGatewayImpl(ctx),
-                scope = scope,
-                onHideResult = { verifiedUris, failed ->
-                    if (verifiedUris.isNotEmpty()) {
-                        trash(verifiedUris)
-                        toast = ctx.getString(R.string.toast_hide_in_vault_done, verifiedUris.size)
-                    }
-                    if (failed > 0) {
-                        toast = ctx.getString(R.string.toast_hide_in_vault_failed, "$failed item(s)")
-                    }
-                    gvm.refreshAll()
-                    items.refresh()
-                }
+                db = db,
+                gateway = simGateway,
             )
         }
-
-        val items = gvm.items.collectAsLazyPagingItems()
         DisposableEffect(owner, gvm, items) {
             val o = LifecycleEventObserver { _, e ->
                 if (e == Lifecycle.Event.ON_RESUME && MediaScanner.consumePendingRefresh()) {
@@ -535,6 +535,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
         }.collectAsState(initial = emptyList())
 
+        val latestVaultOp by remember(db) {
+            db.operations().latestOfType(FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE)
+                .catch { emit(null) }
+        }.collectAsState(initial = null)
+
         val errorLogRepo = remember(ctx, db) {
             ErrorLogRepository(ctx.applicationContext, db.errorLogs())
         }
@@ -575,6 +580,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         var toast by remember { mutableStateOf<String?>(null) }
 
         var favoritesFilter by rememberSaveable { mutableStateOf(false) }
+        var libraryKind by rememberSaveable { mutableStateOf(MediaKind.All) }
 
         var albumPickerTargets by remember { mutableStateOf<List<Long>?>(null) }
 
@@ -625,6 +631,9 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         var transferDetailsOp by remember { mutableStateOf<OperationRecord?>(null) }
         var transferDetailsItems by remember { mutableStateOf<List<OperationItemEntity>>(emptyList()) }
         var transferDetailsHasSpec by remember { mutableStateOf(false) }
+        var vaultConfirmTargets by remember { mutableStateOf<List<Uri>?>(null) }
+        var vaultUnavailableSnapshot by remember { mutableStateOf<SimServiceStatusSnapshot?>(null) }
+        var pendingVaultRemoval by remember { mutableStateOf<Pair<String, List<Uri>>?>(null) }
 
 
 
@@ -747,26 +756,68 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
         }
 
-        val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        var pendingTrashUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+        var pendingDeleteUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
-            if (res.resultCode == Activity.RESULT_OK) {
-
-                toast = "Moved to Recently Deleted"
-
-                trashedRefreshNonce++
-
-                gvm.clearSelection()
-
-                gvm.refreshAll()
-
-                items.refresh()
-
-            } else {
-
-                toast = "Nothing was deleted"
-
+        fun pruneViewerUris(removedUris: List<Uri>) {
+            if (removedUris.isEmpty() || viewerList.isEmpty()) return
+            val removedSet = removedUris.map { it.toString() }.toSet()
+            val (remaining, nextIndex) = pruneViewerItems(viewerList, viewerIndex, removedSet)
+            if (remaining.size != viewerList.size) {
+                viewerList = remaining
+                viewerIndex = nextIndex
+                if (remaining.isEmpty() && nav.currentDestination?.route == "viewer") {
+                    nav.popBackStack()
+                }
             }
+        }
 
+        val trashLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+            val vaultRemoval = pendingVaultRemoval
+            val trashedAttempt = pendingTrashUris
+            pendingVaultRemoval = null
+            pendingTrashUris = emptyList()
+            if (res.resultCode == Activity.RESULT_OK) {
+                val removed = vaultRemoval?.second ?: trashedAttempt
+                pruneViewerUris(removed)
+                if (vaultRemoval != null) {
+                    val (transferId, verifiedUris) = vaultRemoval
+                    toast = ctx.getString(R.string.toast_hide_in_vault_done, verifiedUris.size)
+                    scope.launch {
+                        farGalleryTransferUseCase.recordSourceRemovalResult(
+                            transferId = transferId,
+                            uris = verifiedUris,
+                            deleteResult = FarGalleryIntegrationContract.SOURCE_DELETE_TRASHED,
+                        )
+                        withContext(Dispatchers.IO) {
+                            MediaScanner.notifyMediaChanged()
+                            MediaScanner.syncIncremental(ctx, db)
+                            LibraryStatsBridge.refreshFromSystem(ctx)
+                        }
+                    }
+                } else {
+                    toast = "Moved to Recently Deleted"
+                }
+                trashedRefreshNonce++
+                gvm.clearSelection()
+                gvm.refreshAll()
+                items.refresh()
+            } else {
+                if (vaultRemoval != null) {
+                    val (transferId, verifiedUris) = vaultRemoval
+                    scope.launch {
+                        farGalleryTransferUseCase.recordSourceRemovalResult(
+                            transferId = transferId,
+                            uris = verifiedUris,
+                            deleteResult = FarGalleryIntegrationContract.SOURCE_DELETE_DECLINED,
+                        )
+                    }
+                    gvm.clearSelection()
+                    toast = ctx.getString(R.string.toast_hide_in_vault_declined_removal, verifiedUris.size)
+                } else {
+                    toast = "Nothing was deleted"
+                }
+            }
         }
 
         val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -883,41 +934,133 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         }
 
         val permanentDeleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-
+            val vaultRemoval = pendingVaultRemoval
+            val deletedAttempt = pendingDeleteUris
+            pendingVaultRemoval = null
+            pendingDeleteUris = emptyList()
             if (res.resultCode == Activity.RESULT_OK) {
-
-                toast = "Permanently deleted"
-
+                val removed = vaultRemoval?.second ?: deletedAttempt
+                pruneViewerUris(removed)
+                if (vaultRemoval != null) {
+                    val (transferId, verifiedUris) = vaultRemoval
+                    toast = ctx.getString(R.string.toast_hide_in_vault_done, verifiedUris.size)
+                    scope.launch {
+                        farGalleryTransferUseCase.recordSourceRemovalResult(
+                            transferId = transferId,
+                            uris = verifiedUris,
+                            deleteResult = FarGalleryIntegrationContract.SOURCE_DELETE_DELETED,
+                        )
+                        withContext(Dispatchers.IO) {
+                            MediaScanner.notifyMediaChanged()
+                            MediaScanner.syncIncremental(ctx, db)
+                            LibraryStatsBridge.refreshFromSystem(ctx)
+                        }
+                    }
+                } else {
+                    toast = "Permanently deleted"
+                }
                 trashedRefreshNonce++
-
+                gvm.clearSelection()
                 gvm.refreshAll()
-
                 items.refresh()
-
             } else {
-
-                toast = "Nothing was deleted"
-
+                if (vaultRemoval != null) {
+                    val (transferId, verifiedUris) = vaultRemoval
+                    scope.launch {
+                        farGalleryTransferUseCase.recordSourceRemovalResult(
+                            transferId = transferId,
+                            uris = verifiedUris,
+                            deleteResult = FarGalleryIntegrationContract.SOURCE_DELETE_DECLINED,
+                        )
+                    }
+                    gvm.clearSelection()
+                    toast = ctx.getString(R.string.toast_hide_in_vault_declined_removal, verifiedUris.size)
+                } else {
+                    toast = "Nothing was deleted"
+                }
             }
-
         }
 
-
-
         fun trash(uris: List<Uri>) {
-
             if (uris.isEmpty()) return
-
+            pendingTrashUris = uris
+            AppLockStateHolder.suppressNextBackgroundLock()
             runCatching { trashLauncher.launch(IntentSenderRequest.Builder(repo.trashRequest(uris, true)).build()) }
-
                 .onFailure {
-
+                    pendingVaultRemoval = null
+                    pendingTrashUris = emptyList()
                     LocalDiagnostics.recordEvent(ctx, "FG-TRASH", "trash_request", it.javaClass.simpleName)
-
                     toast = "Couldn't open delete confirmation."
-
                 }
+        }
 
+        fun permanentDelete(uris: List<Uri>) {
+            if (uris.isEmpty()) return
+            pendingDeleteUris = uris
+            AppLockStateHolder.suppressNextBackgroundLock()
+            runCatching { permanentDeleteLauncher.launch(IntentSenderRequest.Builder(repo.deleteRequest(uris)).build()) }
+                .onFailure {
+                    pendingVaultRemoval = null
+                    pendingDeleteUris = emptyList()
+                    LocalDiagnostics.recordEvent(ctx, "FG-DEL", "delete_request", it.javaClass.simpleName)
+                    toast = "Couldn't open delete confirmation."
+                }
+        }
+
+        val vaultResultLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            scope.launch {
+                val outcome = farGalleryTransferUseCase.handleActivityResult(res.resultCode, res.data)
+                when {
+                    outcome.cancelled -> {
+                        toast = ctx.getString(R.string.toast_hide_in_vault_cancelled)
+                    }
+                    outcome.protocolMismatch -> {
+                        toast = ctx.getString(
+                            R.string.toast_hide_in_vault_failed,
+                            outcome.errorCode ?: FarGalleryIntegrationContract.ERROR_PROTOCOL_MISMATCH,
+                        )
+                    }
+                    outcome.verifiedUris.isNotEmpty() -> {
+                        if (outcome.failedItems.isNotEmpty()) {
+                            toast = ctx.getString(
+                                R.string.toast_hide_in_vault_partial,
+                                outcome.verifiedUris.size,
+                                outcome.totalCount,
+                            )
+                        }
+                        val transferId = outcome.transferId.orEmpty()
+                        pendingVaultRemoval = transferId to outcome.verifiedUris
+                        when (outcome.removalMode) {
+                            VaultRemovalMode.Trash -> trash(outcome.verifiedUris)
+                            VaultRemovalMode.PermanentDelete -> permanentDelete(outcome.verifiedUris)
+                        }
+                    }
+                    else -> {
+                        toast = ctx.getString(
+                            R.string.toast_hide_in_vault_failed,
+                            outcome.errorCode ?: "${outcome.failedItems.size} item(s)",
+                        )
+                    }
+                }
+                gvm.refreshAll()
+                items.refresh()
+            }
+        }
+
+        fun requestHideInVault(rawUris: List<Uri>) {
+            val contentUris = rawUris.distinct().filter { it.scheme.equals("content", ignoreCase = true) }
+            if (contentUris.isEmpty()) {
+                toast = ctx.getString(R.string.toast_hide_in_vault_no_valid_media)
+                return
+            }
+            scope.launch {
+                val snap = withContext(Dispatchers.IO) { simGateway.inspectStatus() }
+                if (snap.state == SimServiceConnectionState.Ready) {
+                    vaultConfirmTargets = contentUris
+                } else {
+                    vaultUnavailableSnapshot = snap
+                }
+            }
         }
 
 
@@ -1036,7 +1179,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
         // Update gallery filter when Search sub-tab, Pick MIME filter, or Favorites filter is active
 
-        LaunchedEffect(tab, photosSubTab, searchQuery, searchScope, dateRange, sizeFilter, searchOrientation, selectedSearchTag, favoritesFilter, favorites, farCapturedIds, libraryRows, pick) {
+        LaunchedEffect(tab, photosSubTab, libraryKind, searchQuery, searchScope, dateRange, sizeFilter, searchOrientation, selectedSearchTag, favoritesFilter, favorites, farCapturedIds, libraryRows, pick) {
 
             when {
 
@@ -1053,41 +1196,31 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
 
 
-                    val termSets: List<Set<Long>> = parsed.textTerms.map { term ->
+                    val (finalIds, hasTextOrTagCriteria) = withContext(Dispatchers.IO) {
+                        val termSets: List<Set<Long>> = parsed.textTerms.map { term ->
+                            val nameMatches = if (db.mediaAssets().count() > 0) db.mediaAssets().searchIdsByNameOrPath(term)
+                            else libraryRows.filter { it.name.contains(term, ignoreCase = true) }.map { it.id }
+                            val tagMatches = db.tags().findMediaIdsByTagQuery(term)
+                            val ocrMatches = if (s.ocrEnabled) db.ocr().searchIds(term) else emptyList()
+                            (nameMatches + tagMatches + ocrMatches).toSet()
+                        }
+                        val matchedTextIds: Set<Long>? = termSets.reduceOrNull { acc, next -> acc.intersect(next) }
 
-                        val nameMatches = if (db.mediaAssets().count() > 0) db.mediaAssets().searchIdsByNameOrPath(term) else libraryRows.filter { it.name.contains(term, ignoreCase = true) }.map { it.id }
+                        val inlineTagSets: List<Set<Long>> = parsed.tags.map { tg ->
+                            db.tags().findMediaIdsByTagQuery(tg).toSet()
+                        }
+                        val inlineTagIds: Set<Long>? = inlineTagSets.reduceOrNull { acc, next -> acc.intersect(next) }
 
-                        val tagMatches = db.tags().findMediaIdsByTagQuery(term)
+                        val exactTagIds: Set<Long>? = selectedSearchTag?.let { gvm.findMediaIdsForTag(it) }
+                        val favIntersection = if (effectiveScope == SearchScope.Favorites) favorites else null
+                        val editedIntersection = if (parsed.editedOnly) db.editRecipes().allSnapshot().map { it.mediaId }.toSet() else null
+                        val cameraIntersection = if (parsed.farCapturedOnly) (farCapturedIds + libraryRows.filter { it.relativePath?.contains("DCIM/Camera", ignoreCase = true) == true }.map { it.id }).toSet() else null
 
-                        val ocrMatches = if (s.ocrEnabled) db.ocr().searchIds(term) else emptyList()
-
-                        (nameMatches + tagMatches + ocrMatches).toSet()
-
+                        val computedIds = listOfNotNull(matchedTextIds, inlineTagIds, exactTagIds, favIntersection, editedIntersection, cameraIntersection)
+                            .reduceOrNull { acc, next -> acc.intersect(next) }
+                        val hasCriteria = parsed.textTerms.isNotEmpty() || parsed.tags.isNotEmpty() || selectedSearchTag != null || parsed.editedOnly || parsed.farCapturedOnly
+                        computedIds to hasCriteria
                     }
-
-                    val matchedTextIds: Set<Long>? = termSets.reduceOrNull { acc, next -> acc.intersect(next) }
-
-
-
-                    val inlineTagSets: List<Set<Long>> = parsed.tags.map { tg ->
-
-                        db.tags().findMediaIdsByTagQuery(tg).toSet()
-
-                    }
-
-                    val inlineTagIds: Set<Long>? = inlineTagSets.reduceOrNull { acc, next -> acc.intersect(next) }
-
-
-
-                    val exactTagIds: Set<Long>? = selectedSearchTag?.let { gvm.findMediaIdsForTag(it) }
-
-                    val favIntersection = if (effectiveScope == SearchScope.Favorites) favorites else null
-                    val editedIntersection = if (parsed.editedOnly) db.editRecipes().allSnapshot().map { it.mediaId }.toSet() else null
-                    val cameraIntersection = if (parsed.farCapturedOnly) (farCapturedIds + libraryRows.filter { it.relativePath?.contains("DCIM/Camera", ignoreCase = true) == true }.map { it.id }).toSet() else null
-
-                    val finalIds = listOfNotNull(matchedTextIds, inlineTagIds, exactTagIds, favIntersection, editedIntersection, cameraIntersection)
-
-                        .reduceOrNull { acc, next -> acc.intersect(next) }
 
 
 
@@ -1128,8 +1261,6 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         else -> null to null
 
                     }
-
-                    val hasTextOrTagCriteria = parsed.textTerms.isNotEmpty() || parsed.tags.isNotEmpty() || selectedSearchTag != null || parsed.editedOnly || parsed.farCapturedOnly
 
                     val pickForcedKind = when (pick?.mediaKindHint()) {
 
@@ -1186,7 +1317,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                     gvm.filter.value = MediaFilter(
 
-                        kind = pickForcedKind ?: filter.kind,
+                        kind = pickForcedKind ?: libraryKind,
 
                         onlyIds = if (favoritesFilter) favorites else null,
 
@@ -1204,99 +1335,77 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
 
 
-        // Compute live AlbumUi cards & MemoryUi cards from Room + libraryRows
-
-        val rowById = remember(libraryRows) { libraryRows.associateBy { it.id } }
-
-        val albumUis = remember(albums, albumRefs, rowById) {
-
-            albums.map { a ->
-
-                val mediaIds = albumRefs.filter { it.albumId == a.id }.map { it.mediaId }
-
-                val coverRow = a.coverMediaId?.let { rowById[it] } ?: mediaIds.firstNotNullOfOrNull { rowById[it] }
-
-                AlbumUi(
-
-                    id = a.id,
-
-                    name = a.name,
-
-                    count = mediaIds.size,
-
-                    coverUri = coverRow?.uri?.toString(),
-
-                    pinned = a.pinned,
-
-                    createdAt = a.createdAt,
-
-                )
-
-            }
-
+        // Compute live AlbumUi cards & MemoryUi cards off the Main thread
+        val rowById by produceState<Map<Long, MediaRow>>(initialValue = emptyMap(), libraryRows) {
+            value = withContext(Dispatchers.Default) { libraryRows.associateBy { it.id } }
         }
 
-        val memories = remember(libraryRows, s.memoriesEnabled) {
-
-            if (!s.memoriesEnabled || libraryRows.isEmpty()) emptyList()
-
-            else {
-
-                val onThisDay = MemoryRules.onThisDay(libraryRows.map { it.id to it.takenMs })
-
-                val dayMemories = onThisDay.entries.sortedByDescending { it.key }.map { (year, ids) ->
-
-                    MemoryUi(
-
-                        id = "year_$year",
-
-                        title = "On this day ($year)",
-
-                        subtitle = "${ids.size} moments",
-
-                        coverUri = ids.firstNotNullOfOrNull { rowById[it]?.uri?.toString() },
-
-                        mediaIds = ids.toSet(),
-
+        val albumUis by produceState<List<AlbumUi>>(initialValue = emptyList(), albums, albumRefs, rowById) {
+            value = withContext(Dispatchers.Default) {
+                val refsByAlbum = albumRefs.groupBy({ it.albumId }, { it.mediaId })
+                albums.map { a ->
+                    val mediaIds = refsByAlbum[a.id].orEmpty()
+                    val coverRow = a.coverMediaId?.let { rowById[it] } ?: mediaIds.firstNotNullOfOrNull { rowById[it] }
+                    AlbumUi(
+                        id = a.id,
+                        name = a.name,
+                        count = mediaIds.size,
+                        coverUri = coverRow?.uri?.toString(),
+                        pinned = a.pinned,
+                        createdAt = a.createdAt,
                     )
-
                 }
-
-                if (dayMemories.isNotEmpty()) dayMemories
-
-                else {
-
-                    val recent = libraryRows.take(12)
-
-                    if (recent.size >= 3) listOf(
-
-                        MemoryUi(
-
-                            id = "recent_highlights",
-
-                            title = "Recent highlights",
-
-                            subtitle = "${recent.size} latest photos & videos",
-
-                            coverUri = recent.firstOrNull()?.uri?.toString(),
-
-                            mediaIds = recent.map { it.id }.toSet(),
-
-                        )
-
-                    ) else emptyList()
-
-                }
-
             }
+        }
 
+        val memories by produceState<List<MemoryUi>>(initialValue = emptyList(), libraryRows, rowById, s.memoriesEnabled) {
+            value = withContext(Dispatchers.Default) {
+                if (!s.memoriesEnabled || libraryRows.isEmpty()) emptyList()
+                else {
+                    val onThisDay = MemoryRules.onThisDay(libraryRows.map { it.id to it.takenMs })
+                    val dayMemories = onThisDay.entries.sortedByDescending { it.key }.map { (year, ids) ->
+                        MemoryUi(
+                            id = "year_$year",
+                            title = "On this day ($year)",
+                            subtitle = "${ids.size} moments",
+                            coverUri = ids.firstNotNullOfOrNull { rowById[it]?.uri?.toString() },
+                            mediaIds = ids.toSet(),
+                        )
+                    }
+                    if (dayMemories.isNotEmpty()) dayMemories
+                    else {
+                        val recent = libraryRows.take(12)
+                        if (recent.size >= 3) listOf(
+                            MemoryUi(
+                                id = "recent_highlights",
+                                title = "Recent highlights",
+                                subtitle = "${recent.size} latest photos & videos",
+                                coverUri = recent.firstOrNull()?.uri?.toString(),
+                                mediaIds = recent.map { it.id }.toSet(),
+                            )
+                        ) else emptyList()
+                    }
+                }
+            }
         }
 
 
+
+        fun resolveSelectedMediaUris(fallbackUriStrings: List<String> = emptyList()): List<Uri> {
+            val fromRows = selection.mapNotNull { rowById[it]?.uri }
+            val fromFallback = fallbackUriStrings.mapNotNull { safeParseMediaUri(it) }
+            val fromSnapshot = items.itemSnapshotList.items
+                .filterIsInstance<GalleryItem.Media>()
+                .filter { it.id in selection }
+                .mapNotNull { safeParseMediaUri(it.uri) }
+            return (fromRows + fromSnapshot + fromFallback).distinct()
+        }
 
         val opsNeedingAttention = remember(interruptedOps, recentOps) {
             val transferFailures = recentOps.filter { op ->
-                (op.type == FileTransferWorker.TYPE_COPY || op.type == FileTransferWorker.TYPE_MOVE) &&
+                (op.type == FileTransferWorker.TYPE_COPY ||
+                    op.type == FileTransferWorker.TYPE_MOVE ||
+                    op.type == FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE) &&
                     (op.status == FileTransferWorker.STATUS_OP_PARTIAL || op.status == FileTransferWorker.STATUS_OP_FAILED)
             }
             (interruptedOps + transferFailures)
@@ -1591,7 +1700,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                         favoriteIds = favorites,
 
-                                                        activeKind = filter.kind,
+                                                        activeKind = if (pick != null) filter.kind else libraryKind,
 
                                                         favoritesOnly = favoritesFilter,
 
@@ -1599,7 +1708,10 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                         ascending = !galleryDesc,
 
-                                                        onKindChange = { k -> gvm.setKind(k) },
+                                                        onKindChange = { k ->
+                                                            libraryKind = k
+                                                            gvm.setKind(k)
+                                                        },
 
                                                         onToggleFavoritesOnly = { favoritesFilter = !favoritesFilter },
 
@@ -1638,10 +1750,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                         onClearSelection = { gvm.clearSelection() },
 
                                                         onHideInVault = { uriStrings ->
-                                                            scope.launch {
-                                                                val uris = uriStrings.mapNotNull { Uri.parse(it) }
-                                                                farGalleryTransferUseCase.hideUris(uris)
-                                                            }
+                                                            requestHideInVault(resolveSelectedMediaUris(uriStrings))
                                                         },
 
                                                         onToggleGroupSelect = { groupIds ->
@@ -1933,9 +2042,19 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 DisposableEffect(cvm) {
 
-                                                    vm.volumeShutterHandler = { cvm.shutter() }
+                                                    val handler: () -> Unit = { cvm.shutter() }
+                                                    vm.volumeShutterHandler = handler
+                                                    cvm.onHostEnter()
 
-                                                    onDispose { vm.volumeShutterHandler = null }
+                                                    onDispose {
+
+                                                        if (vm.volumeShutterHandler === handler) {
+                                                            vm.volumeShutterHandler = null
+                                                        }
+
+                                                        cvm.onTabHidden()
+
+                                                    }
 
                                                 }
 
@@ -2308,18 +2427,15 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                             ) { Text(stringResource(R.string.action_share)) }
 
                                             TextButton(
+                                                onClick = { requestHideInVault(resolveSelectedMediaUris()) },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("batch_hide_in_vault_button"),
+                                            ) { Text(stringResource(R.string.action_hide_in_vault)) }
+
+                                            TextButton(
 
                                                 onClick = {
 
-                                                    val uris = items.itemSnapshotList.items
-
-                                                        .filterIsInstance<GalleryItem.Media>()
-
-                                                        .filter { it.id in selection }
-
-                                                        .mapNotNull { safeParseMediaUri(it.uri) }
-
-                                                    trash(uris)
+                                                    trash(resolveSelectedMediaUris())
 
                                                 },
 
@@ -2389,6 +2505,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                         val firstOp = opsNeedingAttention.first()
                                         val isTransfer = firstOp.type == FileTransferWorker.TYPE_COPY ||
                                             firstOp.type == FileTransferWorker.TYPE_MOVE
+                                        val isVaultHide = firstOp.type == FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE
 
                                         val bannerTitle = when (firstOp.status) {
                                             FileTransferWorker.STATUS_OP_PARTIAL ->
@@ -2406,7 +2523,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                         val actionText = when {
                                             isTransfer && firstOp.status == FileTransferWorker.STATUS_OP_INTERRUPTED ->
                                                 stringResource(R.string.transfer_resume)
-                                            isTransfer ->
+                                            isTransfer || isVaultHide ->
                                                 stringResource(R.string.transfer_retry_failed)
                                             else ->
                                                 stringResource(R.string.action_dismiss)
@@ -2423,34 +2540,53 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                             actionLabel = actionText,
                                             onAction = {
                                                 scope.launch {
-                                                    if (!isTransfer) {
-                                                        db.operations().dismiss(firstOp.id)
-                                                        db.operationItems().clearForOperation(firstOp.id)
-                                                    } else {
-                                                        val resumedId = withContext(Dispatchers.IO) {
-                                                            FileTransferWorker.resumeOrRetry(ctx, db, firstOp.id, retryFailed = true)
-                                                        }
-                                                        if (resumedId != null) {
-                                                            toast = ctx.getString(R.string.transfer_resumed_toast)
-                                                        } else {
-                                                            transferDetailsItems = withContext(Dispatchers.IO) {
-                                                                db.operationItems().forOperation(firstOp.id)
+                                                    when {
+                                                        isVaultHide -> {
+                                                            val retryUris = farGalleryTransferUseCase.retryableUrisForOperation(firstOp.id)
+                                                            if (retryUris.isNotEmpty()) {
+                                                                requestHideInVault(retryUris)
+                                                            } else {
+                                                                transferDetailsItems = withContext(Dispatchers.IO) {
+                                                                    db.operationItems().forOperation(firstOp.id)
+                                                                }
+                                                                transferDetailsHasSpec = false
+                                                                transferDetailsOp = firstOp
                                                             }
-                                                            transferDetailsHasSpec = false
-                                                            transferDetailsOp = firstOp
+                                                        }
+                                                        !isTransfer -> {
+                                                            db.operations().dismiss(firstOp.id)
+                                                            db.operationItems().clearForOperation(firstOp.id)
+                                                        }
+                                                        else -> {
+                                                            val resumedId = withContext(Dispatchers.IO) {
+                                                                FileTransferWorker.resumeOrRetry(ctx, db, firstOp.id, retryFailed = true)
+                                                            }
+                                                            if (resumedId != null) {
+                                                                toast = ctx.getString(R.string.transfer_resumed_toast)
+                                                            } else {
+                                                                transferDetailsItems = withContext(Dispatchers.IO) {
+                                                                    db.operationItems().forOperation(firstOp.id)
+                                                                }
+                                                                transferDetailsHasSpec = false
+                                                                transferDetailsOp = firstOp
+                                                            }
                                                         }
                                                     }
                                                 }
                                             },
-                                            secondaryActionLabel = if (isTransfer) stringResource(R.string.transfer_details) else null,
-                                            onSecondaryAction = if (isTransfer) {
+                                            secondaryActionLabel = if (isTransfer || isVaultHide) stringResource(R.string.transfer_details) else null,
+                                            onSecondaryAction = if (isTransfer || isVaultHide) {
                                                 {
                                                     scope.launch {
                                                         transferDetailsItems = withContext(Dispatchers.IO) {
                                                             db.operationItems().forOperation(firstOp.id)
                                                         }
-                                                        transferDetailsHasSpec = withContext(Dispatchers.IO) {
-                                                            TransferJobStore.get(ctx, firstOp.id) != null
+                                                        transferDetailsHasSpec = if (isVaultHide) {
+                                                            farGalleryTransferUseCase.retryableUrisForOperation(firstOp.id).isNotEmpty()
+                                                        } else {
+                                                            withContext(Dispatchers.IO) {
+                                                                TransferJobStore.get(ctx, firstOp.id) != null
+                                                            }
                                                         }
                                                         transferDetailsOp = firstOp
                                                     }
@@ -3060,10 +3196,10 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                     ) {
 
-                        val folders = remember(libraryRows) {
-
-                            libraryRows.mapNotNull { it.relativePath?.trimEnd('/') }.distinct().sorted()
-
+                        val folders by produceState<List<String>>(initialValue = emptyList(), libraryRows) {
+                            value = withContext(Dispatchers.Default) {
+                                libraryRows.mapNotNull { it.relativePath?.trimEnd('/') }.distinct().sorted()
+                            }
                         }
 
                         ExcludedFoldersScreen(
@@ -3173,9 +3309,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                             onDelete = { safeParseMediaUri(it.uri)?.let { uri -> trash(listOf(uri)) } },
                             onHideInVault = { item ->
                                 val uri = safeParseMediaUri(item.uri) ?: return@ViewerScreen
-                                scope.launch {
-                                    farGalleryTransferUseCase.hideUris(listOf(uri))
-                                }
+                                requestHideInVault(listOf(uri))
                             },
 
                             onAddToAlbum = { item -> if (item.id > 0) albumPickerTargets = listOf(item.id) },
@@ -3500,9 +3634,19 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                         DisposableEffect(cvm) {
 
-                            vm.volumeShutterHandler = { cvm.shutter() }
+                            val handler: () -> Unit = { cvm.shutter() }
+                            vm.volumeShutterHandler = handler
+                            cvm.onHostEnter()
 
-                            onDispose { vm.volumeShutterHandler = null }
+                            onDispose {
+
+                                if (vm.volumeShutterHandler === handler) {
+                                    vm.volumeShutterHandler = null
+                                }
+
+                                cvm.onTabHidden()
+
+                            }
 
                         }
 
@@ -3616,7 +3760,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                             }
 
-                            when (val loaded = EditorEngine.load(ctx, parsedUri, 2048)) {
+                            when (val loaded = EditorEngine.load(ctx, parsedUri, 1440)) {
 
                                 is FarResult.Ok -> bmp = loaded.value
 
@@ -3896,7 +4040,14 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                 scope.launch(Dispatchers.IO) {
 
                                     com.example.core.common.FarCacheManager.clearAll(ctx)
-                                    ctx.cacheDir.deleteRecursively()
+                                    val cutoff = System.currentTimeMillis() - 5 * 60_000L
+                                    runCatching { File(ctx.cacheDir, "share").deleteRecursively() }
+                                    runCatching { File(ctx.cacheDir, "stripped_shares").deleteRecursively() }
+                                    runCatching {
+                                        ctx.cacheDir.listFiles { f ->
+                                            f.isFile && f.name.startsWith("trim_") && f.name.endsWith(".mp4") && f.lastModified() < cutoff
+                                        }?.forEach { it.delete() }
+                                    }
 
                                     videoPosStore.clear()
 
@@ -3969,7 +4120,12 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                 }
                             },
                             onOpenOperations = { nav.navigate("operations") },
-                            simSnapshot = SimServiceGatewayImpl(ctx).inspectStatus(),
+                            simSnapshot = produceState(
+                                initialValue = com.example.core.integration.simservice.UnavailableSimServiceGateway.inspectStatus(),
+                                simGateway,
+                            ) {
+                                value = withContext(Dispatchers.IO) { simGateway.inspectStatus() }
+                            }.value,
                             onOpenConnections = { nav.navigate("connections") },
                             errorLogOpenCount = openErrorLogCount,
                             errorLogCrashCount = openErrorLogCrashCount,
@@ -3999,7 +4155,9 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         onBack = { nav.popBackStack() },
                     ) {
                         ConnectionsScreen(
-                            gateway = SimServiceGatewayImpl(ctx),
+                            gateway = simGateway,
+                            latestVaultOperation = latestVaultOp,
+                            onOpenOperations = { nav.navigate("operations") },
                             onBack = { nav.popBackStack() },
                         )
                     }
@@ -4018,8 +4176,12 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                     transferDetailsItems = withContext(Dispatchers.IO) {
                                         db.operationItems().forOperation(op.id)
                                     }
-                                    transferDetailsHasSpec = withContext(Dispatchers.IO) {
-                                        TransferJobStore.get(ctx, op.id) != null
+                                    transferDetailsHasSpec = if (op.type == FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE) {
+                                        farGalleryTransferUseCase.retryableUrisForOperation(op.id).isNotEmpty()
+                                    } else {
+                                        withContext(Dispatchers.IO) {
+                                            TransferJobStore.get(ctx, op.id) != null
+                                        }
                                     }
                                     transferDetailsOp = op
                                 }
@@ -4697,9 +4859,14 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         }
 
         transferDetailsOp?.let { op ->
-            val issueRows = remember(transferDetailsItems) {
-                transferDetailsItems.filter {
-                    it.status == FileTransferWorker.STATUS_FAILED || it.status == FileTransferWorker.STATUS_PENDING
+            val isVaultOp = op.type == FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE
+            val issueRows = remember(transferDetailsItems, isVaultOp) {
+                if (isVaultOp) {
+                    transferDetailsItems
+                } else {
+                    transferDetailsItems.filter {
+                        it.status == FileTransferWorker.STATUS_FAILED || it.status == FileTransferWorker.STATUS_PENDING
+                    }
                 }
             }
             AlertDialog(
@@ -4724,9 +4891,17 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         } else {
                             issueRows.take(20).forEach { row ->
                                 val itemName = Uri.parse(row.sourceUri).lastPathSegment ?: row.sourceUri
-                                val codeLabel = row.errorCode ?: row.status
+                                val detail = if (isVaultOp) {
+                                    listOfNotNull(
+                                        row.vaultStatus ?: row.status,
+                                        row.errorCode?.takeIf { it != row.vaultStatus },
+                                        row.sourceDeleteResult,
+                                    ).joinToString(" · ")
+                                } else {
+                                    row.errorCode ?: row.status
+                                }
                                 Text(
-                                    "• $itemName ($codeLabel)",
+                                    "• $itemName ($detail)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -4735,19 +4910,33 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                     }
                 },
                 confirmButton = {
-                    if (transferDetailsHasSpec && issueRows.isNotEmpty()) {
+                    val hasRetryTargets = if (isVaultOp) {
+                        transferDetailsHasSpec
+                    } else {
+                        transferDetailsHasSpec && issueRows.isNotEmpty()
+                    }
+                    if (hasRetryTargets) {
                         TextButton(
                             onClick = {
                                 val targetId = op.id
                                 transferDetailsOp = null
                                 scope.launch {
-                                    val resumedId = withContext(Dispatchers.IO) {
-                                        FileTransferWorker.resumeOrRetry(ctx, db, targetId, retryFailed = true)
+                                    if (isVaultOp) {
+                                        val retryUris = farGalleryTransferUseCase.retryableUrisForOperation(targetId)
+                                        if (retryUris.isNotEmpty()) {
+                                            requestHideInVault(retryUris)
+                                        } else {
+                                            toast = ctx.getString(R.string.transfer_resume_unavailable)
+                                        }
+                                    } else {
+                                        val resumedId = withContext(Dispatchers.IO) {
+                                            FileTransferWorker.resumeOrRetry(ctx, db, targetId, retryFailed = true)
+                                        }
+                                        toast = ctx.getString(
+                                            if (resumedId != null) R.string.transfer_resumed_toast
+                                            else R.string.transfer_resume_unavailable,
+                                        )
                                     }
-                                    toast = ctx.getString(
-                                        if (resumedId != null) R.string.transfer_resumed_toast
-                                        else R.string.transfer_resume_unavailable
-                                    )
                                 }
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
@@ -4774,6 +4963,50 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                         ) { Text(stringResource(R.string.action_close)) }
                     }
                 },
+            )
+        }
+
+        vaultConfirmTargets?.let { targets ->
+            VaultHideConfirmDialog(
+                itemCount = targets.size,
+                onConfirm = { removalMode ->
+                    vaultConfirmTargets = null
+                    scope.launch {
+                        when (val dispatch = farGalleryTransferUseCase.prepareAndRecordTransfer(targets, removalMode)) {
+                            is VaultDispatchResult.ReadyToLaunch -> {
+                                AppLockStateHolder.suppressNextBackgroundLock()
+                                toast = ctx.getString(R.string.toast_hide_in_vault_sent)
+                                runCatching {
+                                    vaultResultLauncher.launch(dispatch.intent)
+                                }.onFailure { err ->
+                                    farGalleryTransferUseCase.onLaunchFailed(dispatch.transferId, err)
+                                    toast = ctx.getString(
+                                        R.string.toast_hide_in_vault_failed,
+                                        err.javaClass.simpleName,
+                                    )
+                                }
+                            }
+                            is VaultDispatchResult.CompanionNotReady -> {
+                                vaultUnavailableSnapshot = dispatch.snapshot
+                            }
+                            VaultDispatchResult.NoValidContentUris -> {
+                                toast = ctx.getString(R.string.toast_hide_in_vault_no_valid_media)
+                            }
+                        }
+                    }
+                },
+                onDismiss = { vaultConfirmTargets = null },
+            )
+        }
+
+        vaultUnavailableSnapshot?.let { snap ->
+            VaultUnavailableDialog(
+                snapshot = snap,
+                onOpenConnections = {
+                    vaultUnavailableSnapshot = null
+                    nav.navigate("connections")
+                },
+                onDismiss = { vaultUnavailableSnapshot = null },
             )
         }
 

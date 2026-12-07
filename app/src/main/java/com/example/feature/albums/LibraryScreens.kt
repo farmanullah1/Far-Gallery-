@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -84,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,14 +102,16 @@ import com.example.ui.components.FarFilterDrawer
 import com.example.ui.components.FarFilterPill
 import com.example.ui.feedback.EmptyState
 import com.example.ui.feedback.ErrorAction
+import com.example.ui.glass.FarGlassState
 import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
 import com.example.ui.glass.glass
 import com.example.ui.glass.glassSource
 import com.example.ui.theme.FarMotion
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.LocalSemanticColors
-import com.example.ui.glass.FarGlassState
+import com.example.ui.theme.MonoFont
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -216,7 +220,7 @@ fun AlbumsScreen(
     val topInset by animateDpAsState(targetTopInset, FarMotion.spatial(reduced), label = "albumsTopInset")
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(modifier.fillMaxSize().editorialBackdrop()) {
             LazyVerticalGrid(
                 GridCells.Fixed(2),
                 Modifier.fillMaxSize().glassSource(glass),
@@ -257,9 +261,7 @@ fun AlbumsScreen(
                                 Row(
                                     Modifier
                                         .defaultMinSize(minHeight = 48.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(semantic.elevatedSurface)
-                                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
+                                        .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip, elevated = false)
                                         .clickable { onOpenCollection(col) }
                                         .padding(horizontal = 14.dp, vertical = 10.dp)
                                         .testTag("collection_${col.name.lowercase()}"),
@@ -373,7 +375,11 @@ fun AlbumsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text("${a.count}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "${a.count}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -545,12 +551,14 @@ fun AlbumsScreen(
 
 @Composable
 private fun MemoryCard(m: MemoryUi, onClick: () -> Unit) {
+    val semantic = LocalSemanticColors.current
     Box(
         Modifier
-            .width(240.dp)
-            .height(150.dp)
+            .width(248.dp)
+            .height(154.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .testTag("memory_card_${m.id}")
     ) {
@@ -559,11 +567,19 @@ private fun MemoryCard(m: MemoryUi, onClick: () -> Unit) {
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .background(Color.Black.copy(0.48f))
-                .padding(12.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Text(m.title, color = Color.White, style = MaterialTheme.typography.titleMedium)
-            Text(m.subtitle, color = Color.White.copy(0.82f), style = MaterialTheme.typography.labelMedium)
+            Text(
+                m.subtitle,
+                color = Color.White.copy(0.86f),
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+            )
         }
     }
 }
@@ -664,7 +680,7 @@ fun SearchScreen(
     val topInset by animateDpAsState(targetTopInset, FarMotion.spatial(reduced), label = "searchTopInset")
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(modifier.fillMaxSize().editorialBackdrop()) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -674,6 +690,8 @@ fun SearchScreen(
                 when {
                     !hasActiveFilter -> Column(
                         Modifier
+                            .align(Alignment.TopCenter)
+                            .widthIn(max = 720.dp)
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = FarSpacing.screenPadding)
@@ -683,9 +701,7 @@ fun SearchScreen(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(semantic.elevatedSurface)
-                                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
+                                .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip, elevated = false)
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -703,7 +719,7 @@ fun SearchScreen(
                                         IndexStatus.LimitedAccess -> stringResource(R.string.search_ocr_limited, ocrCount)
                                         IndexStatus.Ready -> stringResource(R.string.search_ocr_ready, ocrCount)
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -732,9 +748,7 @@ fun SearchScreen(
                                     Row(
                                         Modifier
                                             .defaultMinSize(minHeight = 48.dp)
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(semantic.elevatedSurface)
-                                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp)),
+                                            .glass(glass, RoundedCornerShape(20.dp), GlassKind.Chip, elevated = false),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Row(

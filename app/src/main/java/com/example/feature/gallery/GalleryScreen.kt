@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
@@ -109,7 +111,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import coil.compose.SubcomposeAsyncImage
+import androidx.compose.ui.graphics.luminance
+import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
 import coil.request.ImageRequest
 import com.example.Access
 import com.example.R
@@ -326,16 +330,20 @@ fun GalleryScreen(
                     ) { index ->
                         when (val item = items[index]) {
                             is GalleryItem.Header -> {
-                                val groupIds = remember(items.itemCount, index, item.anchorId) {
-                                    buildSet {
-                                        var i = index + 1
-                                        while (i < items.itemCount) {
-                                            when (val next = items.peek(i)) {
-                                                is GalleryItem.Header -> break
-                                                is GalleryItem.Media -> add(next.id)
-                                                null -> Unit
+                                val groupIds = remember(selecting, onToggleGroupSelect, items.itemCount, index, item.anchorId) {
+                                    if (!selecting || onToggleGroupSelect == null) {
+                                        emptySet()
+                                    } else {
+                                        buildSet {
+                                            var i = index + 1
+                                            while (i < items.itemCount) {
+                                                when (val next = items.peek(i)) {
+                                                    is GalleryItem.Header -> break
+                                                    is GalleryItem.Media -> add(next.id)
+                                                    null -> Unit
+                                                }
+                                                i++
                                             }
-                                            i++
                                         }
                                     }
                                 }
@@ -455,6 +463,15 @@ fun GalleryScreen(
                 onRequestAccess = onRequestAccess,
                 onOpenSettings = onOpenSettings,
                 onClearSelection = onClearSelection,
+                onHideInVault = onHideInVault?.let { hideFn ->
+                    {
+                        val uriStrings = items.itemSnapshotList.items
+                            .filterIsInstance<GalleryItem.Media>()
+                            .filter { it.id in selection }
+                            .mapNotNull { media -> media.uri.takeIf { it.isNotBlank() } }
+                        hideFn(uriStrings)
+                    }
+                },
                 subNav = subNav,
                 onScrollTop = { scope.launch { gridState.animateScrollToItem(0) } },
                 modifier = Modifier
@@ -489,7 +506,7 @@ private fun LibraryTopBar(
     onRequestAccess: () -> Unit,
     onOpenSettings: (() -> Unit)?,
     onClearSelection: (() -> Unit)?,
-    onHideInVault: ((uriStrings: List<String>) -> Unit)? = null,
+    onHideInVault: (() -> Unit)? = null,
     subNav: (@Composable () -> Unit)?,
     onScrollTop: () -> Unit,
     modifier: Modifier,
@@ -533,17 +550,11 @@ private fun LibraryTopBar(
                         }
                         if (selectedCount > 0 && onHideInVault != null) {
                             IconButton(
-                                onClick = {
-                                    val uriStrings = items.itemSnapshotList.items
-                                        .filterIsInstance<GalleryItem.Media>()
-                                        .filter { it.id in selection }
-                                        .mapNotNull { it.uri.takeIf { it.isNotBlank() } }
-                                    onHideInVault(uriStrings)
-                                },
+                                onClick = onHideInVault,
                                 modifier = Modifier.size(48.dp).testTag("hide_in_vault_button"),
                             ) {
                                 Icon(
-                                    Icons.Filled.Safe,
+                                    Icons.Filled.Lock,
                                     stringResource(R.string.action_hide_in_vault),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -620,33 +631,58 @@ private fun LibraryTopBar(
                 subNav()
             }
 
-            // Minimal glass zoom segmented bar
-            Row(
+            // Minimal glass zoom segmented bar with 48dp touch targets & sliding editorial pill
+            val zoomEntries = LibraryZoom.entries
+            val selectedZoomColor = if (!isDark && MaterialTheme.colorScheme.primary.luminance() > 0.45f) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
-                    .glass(glass, RoundedCornerShape(20.dp), GlassKind.Chip)
-                    .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp))
-                    .padding(3.dp),
+                    .glass(glass, RoundedCornerShape(22.dp), GlassKind.Chip)
+                    .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
+                    .padding(4.dp),
             ) {
-                LibraryZoom.entries.forEach { z ->
-                    val sel = z == zoom
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(if (sel) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f) else Color.Transparent)
-                            .clickable { onZoom(z) }
-                            .padding(vertical = 7.dp)
-                            .testTag("zoom_${z.name.lowercase()}")
-                            .semantics { selected = sel },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(z.labelRes),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                val segW = maxWidth / zoomEntries.size
+                val indicatorX by animateDpAsState(
+                    segW * zoomEntries.indexOf(zoom),
+                    FarMotion.spatial(reduced),
+                    label = "zoomIndicator",
+                )
+                Box(
+                    Modifier
+                        .offset(x = indicatorX)
+                        .width(segW)
+                        .height(48.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f),
+                            RoundedCornerShape(18.dp),
+                        ),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    zoomEntries.forEach { z ->
+                        val sel = z == zoom
+                        Box(
+                            Modifier
+                                .width(segW)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { onZoom(z) }
+                                .padding(vertical = 8.dp)
+                                .testTag("zoom_${z.name.lowercase()}")
+                                .semantics { selected = sel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                stringResource(z.labelRes),
+                                style = if (sel) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (sel) selectedZoomColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -921,7 +957,9 @@ private fun DateHeader(
         if (onToggleGroup != null && selecting) {
             androidx.compose.material3.TextButton(
                 onClick = onToggleGroup,
-                modifier = Modifier.testTag("date_header_select_${h.anchorId}"),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("date_header_select_${h.anchorId}"),
             ) {
                 Text(
                     stringResource(if (allSelected) R.string.gallery_deselect_group else R.string.gallery_select_group),
@@ -977,41 +1015,45 @@ private fun MediaTile(
                 this.selected = selected
             },
     ) {
-        SubcomposeAsyncImage(
+        var tileState by remember(item.uri) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
+        if (tileState is AsyncImagePainter.State.Loading || tileState is AsyncImagePainter.State.Empty) {
+            Box(Modifier.fillMaxSize().skeleton())
+        }
+        AsyncImage(
             model = thumbReq,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            onState = { tileState = it },
             modifier = Modifier.fillMaxSize(),
-            loading = { Box(Modifier.fillMaxSize().skeleton()) },
-            error = {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(4.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.BrokenImage,
-                            null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.media_tile_unsupported),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            },
         )
+        if (tileState is AsyncImagePainter.State.Error) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(4.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.BrokenImage,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.media_tile_unsupported),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
         if (!item.available) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
         if (isFavorite) {
             Icon(

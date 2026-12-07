@@ -103,6 +103,7 @@ import com.example.core.common.FarError
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.farCatching
+import com.example.core.common.safeParseMediaUri
 import com.example.ui.components.FarFilterPill
 import com.example.ui.feedback.ErrorAction
 import com.example.ui.feedback.ErrorCard
@@ -110,6 +111,7 @@ import com.example.ui.feedback.ErrorInfo
 import com.example.ui.glass.GlassKind
 import com.example.ui.glass.glass
 import com.example.ui.theme.FarSpacing
+import com.example.ui.theme.MonoFont
 import com.example.ui.glass.FarGlassState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -120,6 +122,12 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 
 private val speeds = listOf(0.5f, 1f, 1.5f, 2f)
+
+private data class VideoPlayerInit(
+    val player: ExoPlayer?,
+    val initError: ErrorInfo?,
+    val resumeApplied: Boolean,
+)
 
 /** Media3 player + glass controls. Playback failure shows a card with Retry / Open with and never crashes the viewer. */
 @OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -147,13 +155,12 @@ fun VideoPlayer(
 
     val ctx = LocalContext.current
     val appLocked by AppLockStateHolder.locked.collectAsState()
-    var error by remember(uri) { mutableStateOf<ErrorInfo?>(null) }
+    var attempt by remember(uri) { mutableIntStateOf(0) }
+    var runtimeError by remember(uri, attempt) { mutableStateOf<ErrorInfo?>(null) }
     var playing by remember { mutableStateOf(true) }
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var speedIdx by remember { mutableIntStateOf(1) }
-    var attempt by remember(uri) { mutableIntStateOf(0) }
-    var appliedResume by remember(uri, attempt) { mutableStateOf(false) }
     var seekFlashLabel by remember { mutableStateOf<String?>(null) }
     var seekFlashSeq by remember { mutableIntStateOf(0) }
 
@@ -164,58 +171,90 @@ fun VideoPlayer(
         }
     }
 
+    val parsedUri = remember(uri) { safeParseMediaUri(uri) }
     val initialResume = sessionPosMs ?: resumeMs
-    val player = remember(uri, attempt) {
-        runCatching {
-            val audioAttrs = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build()
-            ExoPlayer.Builder(ctx)
-                .setAudioAttributes(audioAttrs, true)
-                .setHandleAudioBecomingNoisy(true)
-                .build()
-                .apply {
-                    setMediaItem(MediaItem.fromUri(uri))
-                    prepare()
-                    initialResume?.takeIf { it > 1000L }?.let {
-                        seekTo(it)
-                        appliedResume = true
-                    }
-                    playWhenReady = !appLocked
-                    addListener(object : Player.Listener {
-                        override fun onPlayerError(e: PlaybackException) {
-                            LocalDiagnostics.recordEvent(ctx, "FG-VID-${e.errorCodeName}", "video_player", e.errorCodeName)
-                            error = ErrorInfo(
-                                title = "Can't play this video",
-                                whatHappened = "This video uses a codec or profile this device can't play.",
-                                originalsSafe = true,
-                                code = "FG-VID-${e.errorCodeName}",
-                                actions = listOf(
-                                    ErrorAction(ctx.getString(R.string.action_retry), true) { error = null; attempt++ },
-                                    ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
-                                ),
-                            )
-                        }
-
-                        override fun onIsPlayingChanged(isPlaying: Boolean) {
-                            playing = isPlaying
-                        }
-                    })
-                }
-        }.onFailure { err ->
-            LocalDiagnostics.recordEvent(ctx, "FG-VID-INIT", "video_player", err.javaClass.simpleName)
-            error = ErrorInfo(
-                title = "Can't play this video",
-                whatHappened = "The video player could not initialize for this item.",
-                originalsSafe = true,
-                code = "FG-VID-INIT",
-                actions = listOf(
-                    ErrorAction(ctx.getString(R.string.action_retry), true) { error = null; attempt++ },
-                    ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
+    val initState = remember(uri, attempt) {
+        if (parsedUri == null) {
+            VideoPlayerInit(
+                player = null,
+                initError = ErrorInfo(
+                    title = "Can't play this video",
+                    whatHappened = "This video link is unavailable or malformed.",
+                    originalsSafe = true,
+                    code = "FG-VID-URI",
+                    actions = listOf(ErrorAction(ctx.getString(R.string.viewer_open_with), true, onOpenWith)),
                 ),
+                resumeApplied = false,
             )
-        }.getOrNull()
+        } else {
+            var didResume = false
+            val created = runCatching {
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build()
+                ExoPlayer.Builder(ctx)
+                    .setAudioAttributes(audioAttrs, true)
+                    .setHandleAudioBecomingNoisy(true)
+                    .build()
+                    .apply {
+                        setMediaItem(MediaItem.fromUri(parsedUri))
+                        prepare()
+                        initialResume?.takeIf { it > 1000L }?.let {
+                            seekTo(it)
+                            didResume = true
+                        }
+                        playWhenReady = !appLocked
+                        addListener(object : Player.Listener {
+                            override fun onPlayerError(e: PlaybackException) {
+                                LocalDiagnostics.recordEvent(ctx, "FG-VID-${e.errorCodeName}", "video_player", e.errorCodeName)
+                                runtimeError = ErrorInfo(
+                                    title = "Can't play this video",
+                                    whatHappened = "This video uses a codec or profile this device can't play.",
+                                    originalsSafe = true,
+                                    code = "FG-VID-${e.errorCodeName}",
+                                    actions = listOf(
+                                        ErrorAction(ctx.getString(R.string.action_retry), true) { runtimeError = null; attempt++ },
+                                        ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
+                                    ),
+                                )
+                            }
+
+                            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                playing = isPlaying
+                            }
+                        })
+                    }
+            }
+            created.fold(
+                onSuccess = { p -> VideoPlayerInit(player = p, initError = null, resumeApplied = didResume) },
+                onFailure = { err ->
+                    VideoPlayerInit(
+                        player = null,
+                        initError = ErrorInfo(
+                            title = "Can't play this video",
+                            whatHappened = "The video player could not initialize for this item.",
+                            originalsSafe = true,
+                            code = "FG-VID-INIT",
+                            actions = listOf(
+                                ErrorAction(ctx.getString(R.string.action_retry), true) { runtimeError = null; attempt++ },
+                                ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
+                            ),
+                        ),
+                        resumeApplied = false,
+                    )
+                },
+            )
+        }
+    }
+    val player = initState.player
+    val error = runtimeError ?: initState.initError
+    var appliedResume by remember(uri, attempt) { mutableStateOf(initState.resumeApplied) }
+    LaunchedEffect(uri, attempt, initState.initError) {
+        val err = initState.initError ?: return@LaunchedEffect
+        val code = err.code ?: "FG-VID"
+        val detail = if (code == "FG-VID-URI") "invalid uri" else "init failure"
+        LocalDiagnostics.recordEvent(ctx, code, "video_player", detail)
     }
     LaunchedEffect(player, resumeMs, sessionPosMs) {
         val p = player ?: return@LaunchedEffect
@@ -294,7 +333,23 @@ fun VideoPlayer(
                     }
             ) {
                 AndroidView(
-                    factory = { PlayerView(it).apply { this.player = player; useController = false } },
+                    factory = {
+                        PlayerView(it).apply {
+                            this.player = player
+                            useController = false
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== player) {
+                            view.player = player
+                        }
+                    },
+                    onReset = { view ->
+                        view.player = null
+                    },
+                    onRelease = { view ->
+                        view.player = null
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 AnimatedVisibility(
@@ -333,7 +388,11 @@ fun VideoPlayer(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("${clock(pos)} / ${clock(dur)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "${clock(pos)} / ${clock(dur)}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                    )
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
@@ -610,7 +669,7 @@ fun TrimPanel(
             RangeSlider(value = range, onValueChange = { range = it }, enabled = !busy)
             Text(
                 "${clock((range.start * safeDur).toLong())} – ${clock((range.endInclusive * safeDur).toLong())}",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(

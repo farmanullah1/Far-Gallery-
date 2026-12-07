@@ -218,13 +218,6 @@ fun CameraHost(
     }
 
     val c = caps
-    if (c == null && state.error == null && state.permissionGranted) {
-        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = Color.White)
-        }
-        return
-    }
-
     CameraScreen(
         controller = vm.manager.controller,
         caps = c ?: CameraCapabilities(listOf(1f), 1f, 1f, false, 0f..0f, listOf(CameraMode.Photo), false),
@@ -306,6 +299,7 @@ fun CameraHost(
         onClearScanPages = vm::clearScanPages,
         onClose = onClose,
         onRequestPermission = { launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) },
+        onPreviewBound = vm::onPreviewBound,
         lastThumbnail = { uri -> AsyncImage(uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) },
     )
 }

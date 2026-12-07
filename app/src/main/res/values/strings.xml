@@ -68,6 +68,20 @@
     <string name="toast_hide_in_vault_partial">%1$d of %2$d item(s) hidden in Vault</string>
     <string name="toast_hide_in_vault_failed">Vault import failed: %1$s</string>
     <string name="toast_hide_in_vault_unavailable">SIM Service Vault is not installed or does not support this protocol.</string>
+    <string name="dialog_hide_in_vault_count">%1$d item(s) selected</string>
+    <string name="dialog_hide_in_vault_removal_heading">Original file removal after verified import</string>
+    <string name="dialog_hide_in_vault_mode_trash">Move originals to OS Trash</string>
+    <string name="dialog_hide_in_vault_mode_trash_hint">Recoverable for 30 days from Recently Deleted</string>
+    <string name="dialog_hide_in_vault_mode_delete">Delete originals permanently</string>
+    <string name="dialog_hide_in_vault_mode_delete_hint">Immediate removal via system delete confirmation</string>
+    <string name="dialog_hide_in_vault_unavailable_title">Vault-Secure-App unavailable</string>
+    <string name="dialog_hide_in_vault_unavailable_not_installed">Vault-Secure-App (%1$s) is not installed on this device. Install the companion app to hide and encrypt photos or videos.</string>
+    <string name="dialog_hide_in_vault_unavailable_unsupported">Installed Vault-Secure-App does not match required protocol v%1$d (%2$s). Update the companion app or check Connections.</string>
+    <string name="dialog_hide_in_vault_unavailable_generic">Vault-Secure-App is currently unavailable (%1$s). Check companion status in Connections.</string>
+    <string name="dialog_hide_in_vault_open_connections">Open Connections</string>
+    <string name="toast_hide_in_vault_cancelled">Vault transfer cancelled. Originals kept in gallery.</string>
+    <string name="toast_hide_in_vault_declined_removal">Saved %1$d item(s) in Vault. Originals kept because removal was declined.</string>
+    <string name="toast_hide_in_vault_no_valid_media">Selected items cannot be transferred to Vault.</string>
 
     <!-- Albums & Collections -->
     <string name="albums_title">Albums</string>
@@ -678,11 +692,19 @@
     <string name="connections_status_auth_required">Verification needed</string>
     <string name="connections_status_unavailable">Unavailable</string>
     <string name="connections_status_error">Connection error</string>
-    <string name="connections_not_configured_body">No companion contract is configured in this build. Core gallery, camera, and file features work 100% offline without SIM Service.</string>
+    <string name="connections_not_configured_body" formatted="false">No companion contract is configured in this build. Core gallery, camera, and file features work 100% offline without SIM Service.</string>
+    <string name="connections_ready_body">Vault-Secure-App is installed and verified for protocol v%1$s. Hide-in-Vault handoffs stay offline with explicit user consent.</string>
+    <string name="connections_not_installed_body" formatted="false">Vault-Secure-App is not installed on this device. Core gallery, camera, and file features remain 100% available offline.</string>
+    <string name="connections_unsupported_body">Installed Vault-Secure-App is incompatible with required protocol v1 (%1$s). Update the companion app to enable Hide in Vault.</string>
+    <string name="connections_unavailable_body">Vault-Secure-App is disabled or currently unavailable (%1$s).</string>
     <string name="connections_open_action">Connection details</string>
     <string name="connections_contract_title">Integration contract</string>
     <string name="connections_contract_missing">Contract unspecified — no companion package IDs, intents, or endpoints are enabled in this build.</string>
     <string name="connections_contract_version">Protocol %1$s</string>
+    <string name="connections_contract_active">Protocol v%1$s active · Package %2$s</string>
+    <string name="connections_latest_transfer_title">Latest Vault handoff</string>
+    <string name="connections_latest_transfer_summary">%1$s · %2$d/%3$d verified</string>
+    <string name="connections_open_operations">View in Operations</string>
     <string name="connections_security_title">Security &amp; offline guarantees</string>
     <string name="connections_security_consent">User confirmation required before any protected handoff</string>
     <string name="connections_security_offline">Strict offline policy enforced (no internet permission)</string>

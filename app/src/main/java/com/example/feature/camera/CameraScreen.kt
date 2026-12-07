@@ -79,12 +79,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,6 +123,7 @@ import com.example.ui.feedback.ErrorAction
 import com.example.ui.feedback.ErrorCard
 import com.example.ui.feedback.ErrorInfo
 import com.example.ui.theme.FarPalette
+import com.example.ui.theme.MonoFont
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -231,6 +234,7 @@ fun CameraScreen(
     onRetakeScanPage: (Int) -> Unit = {},
     onClearScanPages: () -> Unit = {},
     onExportScanPagesPdf: ((List<String>) -> Unit)? = null,
+    onPreviewBound: () -> Unit = {},
 ) {
     if (!state.permissionGranted) {
         Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -277,14 +281,16 @@ fun CameraScreen(
             Modifier.fillMaxSize().padding(top = 96.dp, bottom = 230.dp)
         }
 
+        val currentZoom by rememberUpdatedState(state.zoom)
         CameraPreview(
             controller = controller,
             onPreviewView = { previewView.value = it },
+            onPreviewBound = onPreviewBound,
             modifier = viewfinder
                 .clip(RoundedCornerShape(20.dp))
-                .pointerInput(caps.minZoom, caps.maxZoom, state.zoom) {
+                .pointerInput(caps.minZoom, caps.maxZoom) {
                     detectTransformGestures { _, _, zoom, _ ->
-                        onZoom((state.zoom * zoom).coerceIn(caps.minZoom, caps.maxZoom))
+                        onZoom((currentZoom * zoom).coerceIn(caps.minZoom, caps.maxZoom))
                     }
                 }
                 .pointerInput(Unit) {
@@ -677,8 +683,10 @@ fun CameraScreen(
                             )
                         }
                     }
-                    val canExportMulti = state.scanPages.isNotEmpty() && onExportScanPagesPdf != null
-                    val canExportSingle = state.lastCaptureWasScan && state.lastCaptureUri != null && onExportLastScanPdf != null
+                    val exportScanPages = onExportScanPagesPdf
+                    val exportSingleScan = onExportLastScanPdf
+                    val canExportMulti = state.scanPages.isNotEmpty() && exportScanPages != null
+                    val canExportSingle = state.lastCaptureWasScan && state.lastCaptureUri != null && exportSingleScan != null
                     if (canExportMulti || canExportSingle) {
                         Row(
                             Modifier
@@ -687,10 +695,10 @@ fun CameraScreen(
                                 .background(Color.Black.copy(alpha = 0.78f))
                                 .border(0.75.dp, FarPalette.CameraYellow.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
                                 .clickable {
-                                    if (canExportMulti) {
-                                        onExportScanPagesPdf!!.invoke(state.scanPages)
+                                    if (canExportMulti && exportScanPages != null) {
+                                        exportScanPages(state.scanPages)
                                     } else if (state.lastCaptureUri != null) {
-                                        onExportLastScanPdf?.invoke(state.lastCaptureUri)
+                                        exportSingleScan?.invoke(state.lastCaptureUri)
                                     }
                                 }
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -816,58 +824,71 @@ private fun ScanStackDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(pages) { idx, uri ->
-                        Row(
+                        Column(
                             Modifier
                                 .fillMaxWidth()
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                 .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Box(
-                                Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.25f)),
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                lastThumbnail(uri)
+                                Box(
+                                    Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.25f)),
+                                ) {
+                                    lastThumbnail(uri)
+                                }
+                                Text(
+                                    stringResource(R.string.camera_scan_page_label, idx + 1),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onRemove(idx) },
+                                    modifier = Modifier.size(48.dp).testTag("scan_page_remove_$idx"),
+                                ) {
+                                    Icon(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = MaterialTheme.colorScheme.error)
+                                }
                             }
-                            Text(
-                                stringResource(R.string.camera_scan_page_label, idx + 1),
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = { onMoveUp(idx) },
-                                enabled = idx > 0,
-                                modifier = Modifier.size(48.dp).testTag("scan_page_up_$idx"),
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Filled.ArrowUpward, stringResource(R.string.camera_move_page_up))
-                            }
-                            IconButton(
-                                onClick = { onMoveDown(idx) },
-                                enabled = idx < pages.lastIndex,
-                                modifier = Modifier.size(48.dp).testTag("scan_page_down_$idx"),
-                            ) {
-                                Icon(Icons.Filled.ArrowDownward, stringResource(R.string.camera_move_page_down))
-                            }
-                            IconButton(
-                                onClick = { onEdit(uri) },
-                                modifier = Modifier.size(48.dp).testTag("scan_page_edit_$idx"),
-                            ) {
-                                Icon(Icons.Filled.CropFree, stringResource(R.string.camera_scan_edit))
-                            }
-                            IconButton(
-                                onClick = { onRetake(idx) },
-                                modifier = Modifier.size(48.dp).testTag("scan_page_retake_$idx"),
-                            ) {
-                                Icon(Icons.Filled.Refresh, stringResource(R.string.camera_scan_retake_action))
-                            }
-                            IconButton(
-                                onClick = { onRemove(idx) },
-                                modifier = Modifier.size(48.dp).testTag("scan_page_remove_$idx"),
-                            ) {
-                                Icon(Icons.Filled.Delete, stringResource(R.string.action_delete), tint = MaterialTheme.colorScheme.error)
+                                IconButton(
+                                    onClick = { onMoveUp(idx) },
+                                    enabled = idx > 0,
+                                    modifier = Modifier.size(48.dp).testTag("scan_page_up_$idx"),
+                                ) {
+                                    Icon(Icons.Filled.ArrowUpward, stringResource(R.string.camera_move_page_up))
+                                }
+                                IconButton(
+                                    onClick = { onMoveDown(idx) },
+                                    enabled = idx < pages.lastIndex,
+                                    modifier = Modifier.size(48.dp).testTag("scan_page_down_$idx"),
+                                ) {
+                                    Icon(Icons.Filled.ArrowDownward, stringResource(R.string.camera_move_page_down))
+                                }
+                                IconButton(
+                                    onClick = { onEdit(uri) },
+                                    modifier = Modifier.size(48.dp).testTag("scan_page_edit_$idx"),
+                                ) {
+                                    Icon(Icons.Filled.CropFree, stringResource(R.string.camera_scan_edit))
+                                }
+                                IconButton(
+                                    onClick = { onRetake(idx) },
+                                    modifier = Modifier.size(48.dp).testTag("scan_page_retake_$idx"),
+                                ) {
+                                    Icon(Icons.Filled.Refresh, stringResource(R.string.camera_scan_retake_action))
+                                }
                             }
                         }
                     }
@@ -1047,22 +1068,68 @@ private fun OptionChip(
     }
 }
 
+private object CameraPreviewBindings {
+    private val activeViews = java.util.WeakHashMap<LifecycleCameraController, java.lang.ref.WeakReference<PreviewView>>()
+
+    fun claim(controller: LifecycleCameraController, view: PreviewView) {
+        activeViews[controller] = java.lang.ref.WeakReference(view)
+    }
+
+    fun isCurrent(controller: LifecycleCameraController, view: PreviewView?): Boolean =
+        view != null && activeViews[controller]?.get() === view
+
+    fun releaseIfCurrent(controller: LifecycleCameraController, view: PreviewView?) {
+        if (isCurrent(controller, view)) {
+            activeViews.remove(controller)
+            runCatching { controller.clearImageAnalysisAnalyzer() }
+            runCatching { controller.unbind() }
+        }
+    }
+}
+
 @Composable
 private fun CameraPreview(
     controller: LifecycleCameraController,
     onPreviewView: (PreviewView) -> Unit,
+    onPreviewBound: () -> Unit,
     modifier: Modifier,
 ) {
     val owner = LocalLifecycleOwner.current
+    val currentOnPreviewBound by rememberUpdatedState(onPreviewBound)
+    val attachedView = remember { mutableStateOf<PreviewView?>(null) }
+    DisposableEffect(controller, owner) {
+        onDispose {
+            CameraPreviewBindings.releaseIfCurrent(controller, attachedView.value)
+        }
+    }
     AndroidView(
         modifier = modifier,
         factory = { ctx: Context ->
             PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
+                CameraPreviewBindings.claim(controller, this)
+                attachedView.value = this
                 this.controller = controller
-                controller.bindToLifecycle(owner)
+                runCatching { controller.bindToLifecycle(owner) }
                 onPreviewView(this)
+                currentOnPreviewBound()
             }
+        },
+        update = { view ->
+            CameraPreviewBindings.claim(controller, view)
+            attachedView.value = view
+            if (view.controller !== controller) {
+                view.controller = controller
+                runCatching { controller.bindToLifecycle(owner) }
+                currentOnPreviewBound()
+            }
+        },
+        onReset = { view ->
+            view.controller = null
+        },
+        onRelease = { view ->
+            view.controller = null
+            CameraPreviewBindings.releaseIfCurrent(controller, view)
         },
     )
 }
@@ -1178,7 +1245,13 @@ private fun RecordTimerPill(seconds: Int) {
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("%d:%02d".format(seconds / 60, seconds % 60), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "%d:%02d".format(seconds / 60, seconds % 60),
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = MonoFont,
+        )
     }
 }
 

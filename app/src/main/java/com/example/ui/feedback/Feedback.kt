@@ -169,16 +169,16 @@ fun FarErrorBoundary(
 @Composable
 fun ErrorCard(error: ErrorInfo, modifier: Modifier = Modifier) {
     val semantic = LocalSemanticColors.current
+    val glass = com.example.ui.glass.rememberGlass()
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 16.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(semantic.elevatedSurface)
-                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
-                .padding(20.dp)
+                .glass(glass, RoundedCornerShape(24.dp), GlassKind.Sheet)
+                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+                .padding(22.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),

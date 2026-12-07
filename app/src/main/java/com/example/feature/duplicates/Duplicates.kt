@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -63,6 +64,11 @@ import com.example.core.storage.Checksums
 import com.example.ui.components.FarFilterPill
 import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
+import com.example.ui.glass.EditorialGlassCard
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
@@ -438,11 +444,13 @@ fun DuplicatesScreen(
     val burstMarked = remember(burstGroups) { mutableStateMapOf<Long, Boolean>() }
     val blurMarked = remember(blurryItems) { mutableStateMapOf<Long, Boolean>() }
 
+    val glass = rememberGlass()
     Column(
         modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .editorialBackdrop()
             .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FarTopBar(
             title = stringResource(R.string.collection_duplicates),
@@ -450,6 +458,7 @@ fun DuplicatesScreen(
             backTestTag = "duplicates_back_button",
         )
         LazyRow(
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -490,14 +499,15 @@ fun DuplicatesScreen(
                 } else {
                     val activeMarkedIds = marked.filterValues { it }.keys
                     val reclaimable = DuplicateLogic.reclaimableBytes(groups, activeMarkedIds)
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp)
-                            .background(semantic.elevatedSurface, RoundedCornerShape(18.dp))
-                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    EditorialGlassCard(
+                        glass = glass,
+                        kind = GlassKind.Chip,
+                        elevated = false,
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalSpacing = 8.dp,
                     ) {
                         Text(
                             stringResource(
@@ -530,18 +540,19 @@ fun DuplicatesScreen(
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth(),
                     ) {
                         items(groups, key = { it.hash }) { g ->
-                            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .background(semantic.elevatedSurface, RoundedCornerShape(20.dp))
-                                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp))
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
+                            EditorialGlassCard(
+                                glass = glass,
+                                kind = GlassKind.Chip,
+                                elevated = false,
+                                contentPadding = PaddingValues(14.dp),
+                                verticalSpacing = 8.dp,
+                            ) {
                                     Text(
                                         stringResource(R.string.dup_identical_copies, g.items.size),
                                         style = MaterialTheme.typography.titleMedium,
@@ -581,7 +592,6 @@ fun DuplicatesScreen(
                                         }
                                     }
                                 }
-                            }
                         }
                     }
                     val chosen = groups.flatMap { it.items }.filter { marked[it.row.id] == true }
@@ -589,6 +599,7 @@ fun DuplicatesScreen(
                         onClick = { onTrash(chosen.map { it.row.uri }) },
                         enabled = chosen.isNotEmpty(),
                         modifier = Modifier
+                            .widthIn(max = 720.dp)
                             .fillMaxWidth()
                             .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
                             .defaultMinSize(minHeight = 48.dp)
@@ -612,18 +623,19 @@ fun DuplicatesScreen(
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth(),
                     ) {
                         items(burstGroups, key = { it.id }) { burst ->
-                            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .background(semantic.elevatedSurface, RoundedCornerShape(20.dp))
-                                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp))
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
+                            EditorialGlassCard(
+                                glass = glass,
+                                kind = GlassKind.Chip,
+                                elevated = false,
+                                contentPadding = PaddingValues(14.dp),
+                                verticalSpacing = 8.dp,
+                            ) {
                                     Text(
                                         stringResource(R.string.dup_burst_count, burst.items.size),
                                         style = MaterialTheme.typography.titleMedium,
@@ -687,13 +699,13 @@ fun DuplicatesScreen(
                                     }
                                 }
                             }
-                        }
                     }
                     val chosen = burstGroups.flatMap { it.items }.filter { burstMarked[it.row.id] == true }
                     Button(
                         onClick = { onTrash(chosen.map { it.row.uri }) },
                         enabled = chosen.isNotEmpty(),
                         modifier = Modifier
+                            .widthIn(max = 720.dp)
                             .fillMaxWidth()
                             .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
                             .defaultMinSize(minHeight = 48.dp)
@@ -741,7 +753,10 @@ fun DuplicatesScreen(
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth(),
                     ) {
                         items(blurryItems, key = { it.item.row.id }) { candidate ->
                             val r = candidate.item.row
@@ -749,9 +764,7 @@ fun DuplicatesScreen(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(semantic.elevatedSurface)
-                                    .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+                                    .glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip, elevated = false)
                                     .clickable(enabled = onPreview != null) { onPreview?.invoke(r) }
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -772,7 +785,7 @@ fun DuplicatesScreen(
                                     )
                                     Text(
                                         stringResource(R.string.dup_blurry_score, candidate.sharpnessScore),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                                         color = MaterialTheme.colorScheme.error,
                                     )
                                     if (candidate.item.protected) {
@@ -798,6 +811,7 @@ fun DuplicatesScreen(
                         onClick = { onTrash(chosen.map { it.row.uri }) },
                         enabled = chosen.isNotEmpty(),
                         modifier = Modifier
+                            .widthIn(max = 720.dp)
                             .fillMaxWidth()
                             .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
                             .defaultMinSize(minHeight = 48.dp)

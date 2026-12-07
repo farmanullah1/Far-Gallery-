@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -70,6 +71,11 @@ import com.example.ui.components.FarFilterPill
 import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
 import com.example.ui.feedback.ErrorAction
+import com.example.ui.glass.EditorialGlassCard
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
@@ -103,12 +109,14 @@ fun ErrorLogScreen(
         selectedEntryId?.let { id -> logs.firstOrNull { it.id == id } }
     }
     val dateFmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    val glass = rememberGlass()
 
     Column(
         modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .editorialBackdrop()
             .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FarTopBar(
             title = stringResource(R.string.error_log_title),
@@ -143,15 +151,16 @@ fun ErrorLogScreen(
         )
 
         // Summary + Privacy banner
-        Column(
-            Modifier
-                .fillMaxWidth()
+        EditorialGlassCard(
+            glass = glass,
+            kind = GlassKind.Chip,
+            elevated = false,
+            contentPadding = PaddingValues(12.dp),
+            verticalSpacing = 6.dp,
+            modifier = Modifier
+                .widthIn(max = 720.dp)
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 4.dp)
-                .background(semantic.elevatedSurface, RoundedCornerShape(18.dp))
-                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
-                .padding(12.dp)
                 .testTag("error_log_summary_strip"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -215,8 +224,9 @@ fun ErrorLogScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
             modifier = Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp)
                 .testTag("error_log_search_input"),
@@ -225,6 +235,7 @@ fun ErrorLogScreen(
         // Filter Strip 1: Fatal/Non-Fatal + Status
         LazyRow(
             Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -274,6 +285,7 @@ fun ErrorLogScreen(
         // Filter Strip 2: Severity + Cause
         LazyRow(
             Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -299,6 +311,7 @@ fun ErrorLogScreen(
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .testTag("error_log_list"),
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
@@ -472,7 +485,7 @@ private fun ErrorLogEntryCard(
     formattedDate: String,
     onClick: () -> Unit,
 ) {
-    val semantic = LocalSemanticColors.current
+    val glass = rememberGlass()
     val severityColor = severityAccent(entry.severity)
     val statusColor = statusAccent(entry.status)
 
@@ -480,9 +493,7 @@ private fun ErrorLogEntryCard(
         Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(semantic.elevatedSurface)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp))
+            .glass(glass, RoundedCornerShape(20.dp), GlassKind.Chip, elevated = false)
             .clickable(onClick = onClick)
             .padding(14.dp)
             .testTag("error_log_card_${entry.id}"),

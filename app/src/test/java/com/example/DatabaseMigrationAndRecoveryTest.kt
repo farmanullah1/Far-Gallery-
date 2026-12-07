@@ -75,16 +75,22 @@ class DatabaseMigrationAndRecoveryTest {
             1 to 4,
             1 to 5,
             1 to 6,
+            1 to 7,
             2 to 3,
             2 to 4,
             2 to 5,
             2 to 6,
+            2 to 7,
             3 to 4,
             3 to 5,
             3 to 6,
+            3 to 7,
             4 to 5,
             4 to 6,
+            4 to 7,
             5 to 6,
+            5 to 7,
+            6 to 7,
         )
 
         for ((from, to) in pairs) {
@@ -156,6 +162,13 @@ class DatabaseMigrationAndRecoveryTest {
                 migrated.query("SELECT COUNT(*) FROM error_log").use { c ->
                     assertTrue(c.moveToFirst())
                     assertEquals(0, c.getInt(0))
+                }
+            }
+            if (to >= 7) {
+                migrated.query(
+                    "SELECT vaultTransferId, vaultStatus, sourceDeleteResult, contentSha256 FROM operation_item"
+                ).use { c ->
+                    assertEquals(4, c.columnCount)
                 }
             }
             migrated.close()

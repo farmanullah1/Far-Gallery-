@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,10 +39,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.OperationRecord
+import com.example.core.integration.fargallery.FarGalleryIntegrationContract
 import com.example.core.storage.FileTransferWorker
 import com.example.ui.components.FarFilterPill
 import com.example.ui.components.FarTopBar
 import com.example.ui.feedback.EmptyState
+import com.example.ui.glass.EditorialGlassCard
+import com.example.ui.glass.GlassKind
+import com.example.ui.glass.editorialBackdrop
+import com.example.ui.glass.glass
+import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
@@ -93,12 +100,14 @@ fun OperationsScreen(
     var filter by remember { mutableStateOf(OperationsFilter.All) }
     val filtered = remember(operations, filter) { filterOperations(operations, filter) }
     val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    val glass = rememberGlass()
 
     Column(
         modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .editorialBackdrop()
             .navigationBarsPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FarTopBar(
             title = stringResource(R.string.operations_title),
@@ -117,6 +126,7 @@ fun OperationsScreen(
         )
         LazyRow(
             Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -157,11 +167,11 @@ fun OperationsScreen(
 
         Row(
             Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 4.dp)
                 .defaultMinSize(minHeight = 48.dp)
-                .background(semantic.elevatedSurface, RoundedCornerShape(18.dp))
-                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
+                .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip, elevated = false)
                 .clickable(onClick = onOpenErrorLog)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("operations_open_error_log"),
@@ -203,20 +213,22 @@ fun OperationsScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (ocrPercent != null && (filter == OperationsFilter.All || filter == OperationsFilter.Active)) {
                 item {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(semantic.elevatedSurface, RoundedCornerShape(20.dp))
-                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp))
-                            .padding(14.dp)
-                            .testTag("operations_ocr_card"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    EditorialGlassCard(
+                        glass = glass,
+                        kind = GlassKind.Chip,
+                        elevated = false,
+                        contentPadding = PaddingValues(14.dp),
+                        verticalSpacing = 8.dp,
+                        modifier = Modifier.testTag("operations_ocr_card"),
                     ) {
                         Text(
                             stringResource(R.string.operations_ocr_running, ocrPercent),
@@ -257,14 +269,13 @@ fun OperationsScreen(
                         FileTransferWorker.STATUS_OP_PAUSED -> semantic.warning
                         else -> semantic.info
                     }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(semantic.elevatedSurface, RoundedCornerShape(20.dp))
-                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(20.dp))
-                            .padding(14.dp)
-                            .testTag("operation_card_${op.id}"),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    EditorialGlassCard(
+                        glass = glass,
+                        kind = GlassKind.Chip,
+                        elevated = false,
+                        contentPadding = PaddingValues(14.dp),
+                        verticalSpacing = 6.dp,
+                        modifier = Modifier.testTag("operation_card_${op.id}"),
                     ) {
                         Row(
                             Modifier.fillMaxWidth(),
@@ -315,6 +326,13 @@ fun OperationsScreen(
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("operation_retry_${op.id}"),
                                 ) { Text(stringResource(R.string.operations_details_retry)) }
+                            } else if (op.type == FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE) {
+                                TextButton(
+                                    onClick = { onInspectOperation(op) },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("operation_details_${op.id}"),
+                                ) { Text(stringResource(R.string.transfer_details)) }
                             }
                             TextButton(
                                 onClick = { onDismissOperation(op.id) },

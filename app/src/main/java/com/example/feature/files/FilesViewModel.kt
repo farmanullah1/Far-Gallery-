@@ -133,13 +133,13 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                     grantsCache = q.grants
                     starredList = q.favs
                     pinnedCache = q.pinned
-                    val persistedSet = runCatching {
-                        ctx.contentResolver.persistedUriPermissions
-                            .filter { it.isReadPermission }
-                            .map { it.uri.toString() }
-                            .toSet()
-                    }.getOrDefault(emptySet())
                     val grantHealth = withContext(Dispatchers.IO) {
+                        val persistedSet = runCatching {
+                            ctx.contentResolver.persistedUriPermissions
+                                .filter { it.isReadPermission }
+                                .map { it.uri.toString() }
+                                .toSet()
+                        }.getOrDefault(emptySet())
                         q.grants.associate { g ->
                             val uri = safeParseMediaUri(g.treeUri)
                             val ok = uri != null && (g.treeUri in persistedSet) &&
@@ -226,20 +226,22 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     }
 
     fun addGrant(uri: Uri) = viewModelScope.launch {
-        runCatching {
-            ctx.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
-        }
-        val name = DocumentFile.fromTreeUri(ctx, uri)?.name ?: "Folder"
         val oldRegrant = pendingRegrantUri
         pendingRegrantUri = null
-        if (oldRegrant != null && oldRegrant != uri.toString()) {
-            db.folders().remove(oldRegrant)
-            ExposedDocumentsStore.unexposeFolder(ctx, oldRegrant)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val name = DocumentFile.fromTreeUri(ctx, uri)?.name ?: "Folder"
+            if (oldRegrant != null && oldRegrant != uri.toString()) {
+                db.folders().remove(oldRegrant)
+                ExposedDocumentsStore.unexposeFolder(ctx, oldRegrant)
+            }
+            db.folders().add(FolderGrant(uri.toString(), name, System.currentTimeMillis()))
         }
-        db.folders().add(FolderGrant(uri.toString(), name, System.currentTimeMillis()))
         if (tree?.toString() == uri.toString() || oldRegrant == tree?.toString()) {
             openPlace(uri.toString())
         }

@@ -88,44 +88,69 @@ fun PhotosSubNavBar(
     val semantic = LocalSemanticColors.current
     val haptic = LocalHapticFeedback.current
     val hapticsOn = LocalHapticsEnabled.current
-    Row(
+    val reduced = LocalReducedMotion.current
+    val isDark = LocalIsDark.current
+    val tabs = PhotosSubTab.entries
+    val selectedColor = if (!isDark && MaterialTheme.colorScheme.primary.luminance() > 0.45f) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .glass(glass, RoundedCornerShape(22.dp), GlassKind.Chip)
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
-            .padding(3.dp),
+            .glass(glass, RoundedCornerShape(24.dp), GlassKind.Chip)
+            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+            .padding(4.dp),
     ) {
-        PhotosSubTab.entries.forEach { sub ->
-            val sel = sub == selected
-            val label = stringResource(sub.labelRes)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-                    .clickable {
-                        if (!sel) {
-                            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(sub)
+        val segWidth = maxWidth / tabs.size
+        val indicatorX by animateDpAsState(
+            segWidth * tabs.indexOf(selected),
+            FarMotion.spatial(reduced),
+            label = "subTabIndicator",
+        )
+        Box(
+            Modifier
+                .offset(x = indicatorX)
+                .width(segWidth)
+                .height(48.dp)
+                .background(
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f),
+                    RoundedCornerShape(20.dp),
+                ),
+        )
+        Row(Modifier.fillMaxWidth()) {
+            tabs.forEach { sub ->
+                val sel = sub == selected
+                val label = stringResource(sub.labelRes)
+                Box(
+                    Modifier
+                        .width(segWidth)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            if (!sel) {
+                                if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(sub)
+                            }
                         }
-                    }
-                    .padding(vertical = 8.dp, horizontal = 6.dp)
-                    .testTag(sub.tag)
-                    .semantics {
-                        role = Role.Tab
-                        this.selected = sel
-                        contentDescription = label
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                        .padding(vertical = 8.dp, horizontal = 6.dp)
+                        .testTag(sub.tag)
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = sel
+                            contentDescription = label
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        style = if (sel) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (sel) selectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

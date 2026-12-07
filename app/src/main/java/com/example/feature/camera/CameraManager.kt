@@ -67,16 +67,20 @@ import com.example.feature.settings.SettingsStore
 import com.example.ui.feedback.ErrorAction
 import com.example.ui.feedback.ErrorInfo
 import com.google.mlkit.common.sdkinternal.MlKitContext
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,16 +97,25 @@ class FarCameraManager(private val context: Context) {
         videoCaptureQualitySelector = QualitySelector.fromOrderedList(listOf(Quality.FHD, Quality.HD, Quality.SD))
     }
     private var recording: Recording? = null
+    private var qrScanner: BarcodeScanner? = null
     private val mainExecutor get() = ContextCompat.getMainExecutor(context)
 
     suspend fun capabilities(): CameraCapabilities? = runCatching {
         val ready = suspendCancellableCoroutine { cont ->
             val f = controller.initializationFuture
-            f.addListener({ cont.resume(runCatching { f.get() }.isSuccess) }, mainExecutor)
+            f.addListener({ if (cont.isActive) cont.resume(runCatching { f.get() }.isSuccess) }, mainExecutor)
         }
-        val info = controller.cameraInfo ?: return null
         if (!ready) return null
-        val zoom = info.zoomState.value
+        var info = controller.cameraInfo
+        if (info == null) {
+            repeat(15) {
+                delay(100)
+                info = controller.cameraInfo
+                if (info != null) return@repeat
+            }
+        }
+        val activeInfo = info ?: return null
+        val zoom = activeInfo.zoomState.value
         val min = zoom?.minZoomRatio ?: 1f
         val max = zoom?.maxZoomRatio ?: 1f
         val stops = buildList {
@@ -111,13 +124,13 @@ class FarCameraManager(private val context: Context) {
             if (max >= 2f) add(2f)
             if (max >= 5f) add(5f)
         }
-        val step = info.exposureState.exposureCompensationStep.toFloat()
-        val range = info.exposureState.exposureCompensationRange
+        val step = activeInfo.exposureState.exposureCompensationStep.toFloat()
+        val range = activeInfo.exposureState.exposureCompensationRange
         val pm = context.packageManager
         val useFront = controller.cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
-        val hw = probeCamera2Details(context, useFront)
+        val hw = withContext(Dispatchers.IO) { probeCamera2Details(context, useFront) }
         val videoQualities = runCatching {
-            Recorder.getVideoCapabilities(info)
+            Recorder.getVideoCapabilities(activeInfo)
                 .getSupportedQualities(DynamicRange.SDR)
                 .mapNotNull(::mapQualityToOption)
                 .distinct()
@@ -126,7 +139,7 @@ class FarCameraManager(private val context: Context) {
             lensZoomStops = stops,
             minZoom = min,
             maxZoom = max,
-            hasFlash = info.hasFlashUnit(),
+            hasFlash = activeInfo.hasFlashUnit(),
             exposureRange = (range.lower * step)..(range.upper * step),
             modes = listOf(CameraMode.Video, CameraMode.Photo, CameraMode.Square, CameraMode.Scan),
             hasFrontCamera = pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT),
@@ -144,6 +157,9 @@ class FarCameraManager(private val context: Context) {
     var mirrorFrontCamera: Boolean = true
 
     fun setMode(mode: CameraMode) {
+        runCatching { controller.clearImageAnalysisAnalyzer() }
+        runCatching { qrScanner?.close() }
+        qrScanner = null
         controller.setEnabledUseCases(
             if (mode == CameraMode.Video) CameraController.VIDEO_CAPTURE
             else CameraController.IMAGE_CAPTURE
@@ -255,7 +271,8 @@ class FarCameraManager(private val context: Context) {
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     fun enableQr(onFound: (String) -> Unit) {
         runCatching { MlKitContext.initializeIfNeeded(context.applicationContext) }
-        val scanner = BarcodeScanning.getClient()
+        runCatching { qrScanner?.close() }
+        val scanner = BarcodeScanning.getClient().also { qrScanner = it }
         controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
         controller.setImageAnalysisBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
         controller.setImageAnalysisAnalyzer(mainExecutor) { proxy ->
@@ -272,7 +289,19 @@ class FarCameraManager(private val context: Context) {
 
     fun disableQr(mode: CameraMode) {
         controller.clearImageAnalysisAnalyzer()
+        runCatching { qrScanner?.close() }
+        qrScanner = null
         setMode(mode)
+    }
+
+    fun unbind() {
+        runCatching { recording?.stop() }
+        recording = null
+        runCatching { controller.enableTorch(false) }
+        runCatching { controller.clearImageAnalysisAnalyzer() }
+        runCatching { qrScanner?.close() }
+        qrScanner = null
+        runCatching { controller.unbind() }
     }
 
     private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
@@ -304,35 +333,48 @@ fun captureErrorInfo(e: Throwable, retry: () -> Unit): ErrorInfo = when ((e as? 
 
 class CameraViewModel(app: Application) : AndroidViewModel(app) {
     val manager = FarCameraManager(app)
-    private val _state = MutableStateFlow(CameraUiState())
+    private val _state = MutableStateFlow(
+        CameraUiState(
+            permissionGranted = ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+            micPermissionGranted = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        )
+    )
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
     private val _caps = MutableStateFlow<CameraCapabilities?>(null)
     val caps: StateFlow<CameraCapabilities?> = _caps.asStateFlow()
     private var timerJob: Job? = null
     private var recJob: Job? = null
     private var burstJob: Job? = null
+    private var initJob: Job? = null
     var captureRequest: IncomingRoute.Capture? = null
     var onCaptured: ((Uri) -> Unit)? = null
     @Volatile
     var volumeKeyShutterEnabled: Boolean = true
     private var settingsSynced = false
+    private var activeHostCount = 0
 
     init {
         viewModelScope.launch {
-            SettingsStore(app).flow.collect { s ->
-                manager.mirrorFrontCamera = s.mirrorSelfie
-                volumeKeyShutterEnabled = s.volumeKeyShutter
-                if (!settingsSynced) {
-                    settingsSynced = true
-                    _state.update { it.copy(gridOn = s.cameraGrid) }
+            SettingsStore(app).flow
+                .catch { }
+                .collect { s ->
+                    manager.mirrorFrontCamera = s.mirrorSelfie
+                    volumeKeyShutterEnabled = s.volumeKeyShutter
+                    if (!settingsSynced) {
+                        settingsSynced = true
+                        _state.update { it.copy(gridOn = s.cameraGrid) }
+                    }
                 }
-            }
         }
-        initCamera()
     }
 
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
     private fun initCamera() {
-        viewModelScope.launch {
+        if (!hasCameraPermission()) return
+        if (initJob?.isActive == true) return
+        initJob = viewModelScope.launch {
             _state.update { it.copy(error = null) }
             val c = manager.capabilities()
             if (c == null) {
@@ -348,8 +390,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     )
                 }
-            }
-            if (c != null) {
+            } else {
                 val chosenQuality = reconcileVideoQuality(_state.value.videoQuality, c.supportedVideoQualities)
                 runCatching { manager.setVideoQuality(chosenQuality) }
                 _state.update { it.copy(videoQuality = chosenQuality) }
@@ -358,14 +399,32 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun onHostEnter() {
+        activeHostCount++
+        if (hasCameraPermission() && _caps.value == null) {
+            initCamera()
+        }
+    }
+
+    fun onPreviewBound() {
+        if (hasCameraPermission() && _caps.value == null) {
+            initCamera()
+        }
+    }
+
     fun retryInit() {
+        _caps.value = null
         initCamera()
     }
 
     fun permission(granted: Boolean) {
         _state.update { it.copy(permissionGranted = granted) }
-        if (granted && _caps.value == null) {
-            initCamera()
+        if (granted) {
+            if (_caps.value == null) initCamera()
+        } else {
+            initJob?.cancel()
+            manager.unbind()
+            _caps.value = null
         }
     }
 
@@ -576,7 +635,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             lastCaptureIsVideo = false,
                         )
                     }
-                    viewModelScope.launch {
+                    viewModelScope.launch(Dispatchers.IO) {
                         MediaScanner.markCapturedByFar(getApplication(), FarDatabase.get(getApplication()), uri)
                     }
                     onCaptured?.invoke(uri)
@@ -635,7 +694,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 }
-                viewModelScope.launch {
+                viewModelScope.launch(Dispatchers.IO) {
                     MediaScanner.markCapturedByFar(getApplication(), FarDatabase.get(getApplication()), uri)
                 }
                 onCaptured?.invoke(uri)
@@ -648,22 +707,23 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startVideo() {
-        if (lowStorage()) {
-            LocalDiagnostics.recordEvent(getApplication(), "FG-SPC", "camera_video", "low storage")
-            _state.update {
-                it.copy(
-                    error = ErrorInfo(
-                        "Not enough space",
-                        "Free up storage before recording.",
-                        true,
-                        "FG-SPC",
-                        listOf(ErrorAction("OK", true) { dismissError() }),
+        viewModelScope.launch {
+            if (withContext(Dispatchers.IO) { lowStorage() }) {
+                LocalDiagnostics.recordEvent(getApplication(), "FG-SPC", "camera_video", "low storage")
+                _state.update {
+                    it.copy(
+                        error = ErrorInfo(
+                            "Not enough space",
+                            "Free up storage before recording.",
+                            true,
+                            "FG-SPC",
+                            listOf(ErrorAction("OK", true) { dismissError() }),
+                        )
                     )
-                )
+                }
+                return@launch
             }
-            return
-        }
-        val started = manager.startRecording(
+            val started = manager.startRecording(
             maxBytes = captureRequest?.maxBytes,
             maxSeconds = captureRequest?.maxDurationSec,
             audioMuted = _state.value.audioMuted,
@@ -709,7 +769,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                                 lastCaptureIsVideo = true,
                             )
                         }
-                        viewModelScope.launch {
+                        viewModelScope.launch(Dispatchers.IO) {
                             MediaScanner.markCapturedByFar(getApplication(), FarDatabase.get(getApplication()), uri)
                         }
                         onCaptured?.invoke(uri)
@@ -732,16 +792,36 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+        }
     }
 
     private fun stopVideo() = manager.stopRecording()
 
     fun onAppStopped() {
+        timerJob?.cancel()
         burstJob?.cancel()
+        _state.update { it.copy(countdown = null, burstCount = null) }
         if (_state.value.recording) stopVideo()
     }
 
-    private fun lowStorage(): Boolean = Environment.getExternalStorageDirectory().usableSpace < 200L * 1024 * 1024
+    fun onTabHidden() {
+        activeHostCount = (activeHostCount - 1).coerceAtLeast(0)
+        if (activeHostCount > 0) return
+        initJob?.cancel()
+        onAppStopped()
+        manager.unbind()
+        _caps.value = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        activeHostCount = 0
+        onTabHidden()
+    }
+
+    private suspend fun lowStorage(): Boolean = withContext(Dispatchers.IO) {
+        Environment.getExternalStorageDirectory().usableSpace < 200L * 1024 * 1024
+    }
 }
 
 @Composable

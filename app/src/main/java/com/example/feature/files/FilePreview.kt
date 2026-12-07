@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -75,6 +76,7 @@ import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
@@ -708,70 +710,181 @@ private fun HexPreview(uri: Uri, modifier: Modifier) {
     }
 }
 
+internal fun computeBoundedPdfBitmapSize(
+    pageWidth: Int,
+    pageHeight: Int,
+    targetWidthPx: Int,
+    maxEdgePx: Int = 4096,
+): Pair<Int, Int> {
+    val safePageW = pageWidth.coerceAtLeast(1)
+    val safePageH = pageHeight.coerceAtLeast(1)
+    val safeLimit = maxEdgePx.coerceAtLeast(1)
+    var w = targetWidthPx.coerceIn(1, safeLimit)
+    var h = ((w.toDouble() / safePageW.toDouble()) * safePageH.toDouble())
+        .toInt()
+        .coerceAtLeast(1)
+    if (h > safeLimit) {
+        val scale = safeLimit.toDouble() / h.toDouble()
+        h = safeLimit
+        w = (w.toDouble() * scale).toInt().coerceAtLeast(1)
+    }
+    return w to h
+}
+
+internal interface PdfBackend : AutoCloseable {
+    val pageCount: Int
+    fun renderPage(index: Int, widthPx: Int): Bitmap?
+}
+
+internal class PlatformPdfBackend(
+    private val pfd: ParcelFileDescriptor,
+    private val renderer: PdfRenderer,
+) : PdfBackend {
+    override val pageCount: Int = renderer.pageCount
+
+    override fun renderPage(index: Int, widthPx: Int): Bitmap? {
+        renderer.openPage(index).use { p ->
+            val (w, h) = computeBoundedPdfBitmapSize(p.width, p.height, widthPx)
+            return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
+                bmp.eraseColor(Color.WHITE)
+                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            }
+        }
+    }
+
+    override fun close() {
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+    }
+}
+
+internal class PdfDocumentSession(
+    private val backend: PdfBackend,
+) : AutoCloseable {
+    constructor(pfd: ParcelFileDescriptor, renderer: PdfRenderer) : this(PlatformPdfBackend(pfd, renderer))
+
+    val pageCount: Int = backend.pageCount
+    private val lock = Any()
+
+    @Volatile
+    private var closed = false
+
+    val isClosed: Boolean get() = closed
+
+    fun renderPage(index: Int, widthPx: Int): Bitmap? {
+        if (closed || index < 0 || index >= pageCount) return null
+        return synchronized(lock) {
+            if (closed) return@synchronized null
+            runCatching { backend.renderPage(index, widthPx) }.getOrNull()
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            runCatching { backend.close() }
+        }
+    }
+}
+
 @Composable
 private fun PdfPreview(uri: Uri, modifier: Modifier) {
     val ctx = LocalContext.current
-    var renderer by remember(uri) { mutableStateOf<PdfRenderer?>(null) }
+    var session by remember(uri) { mutableStateOf<PdfDocumentSession?>(null) }
+    var loading by remember(uri) { mutableStateOf(true) }
     var failed by remember(uri) { mutableStateOf(false) }
     var zoomed2x by remember(uri) { mutableStateOf(false) }
     val pageCache = remember(uri) { LruCache<Int, Bitmap>(4) }
 
-    DisposableEffect(uri) {
-        val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
-        val r = pfd?.let { runCatching { PdfRenderer(it) }.getOrNull() }
-        if (r == null) failed = true else renderer = r
+    LaunchedEffect(uri) {
+        loading = true
+        failed = false
+        var opened: PdfDocumentSession? = null
+        try {
+            opened = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pfd = ctx.contentResolver.openFileDescriptor(uri, "r") ?: return@runCatching null
+                    runCatching {
+                        PdfDocumentSession(pfd, PdfRenderer(pfd))
+                    }.onFailure {
+                        runCatching { pfd.close() }
+                    }.getOrNull()
+                }.getOrNull()
+            }
+            if (!isActive) {
+                opened?.close()
+                opened = null
+            } else if (opened == null) {
+                failed = true
+            } else {
+                session = opened
+            }
+        } finally {
+            loading = false
+        }
+    }
+
+    DisposableEffect(session) {
         onDispose {
             pageCache.evictAll()
-            runCatching { renderer?.close() }
-            runCatching { pfd?.close() }
+            session?.close()
         }
     }
-    if (failed) {
-        ErrorCard(ErrorInfo("Can't preview this PDF", "It may be damaged or password-protected. Use Open with.", true, "FG-PDF"), modifier)
-        return
-    }
-    val r = renderer ?: return
-    Column(modifier.fillMaxSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                stringResource(R.string.files_pdf_page_count, r.pageCount),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FarFilterPill(
-                selected = zoomed2x,
-                label = stringResource(if (zoomed2x) R.string.files_pdf_zoom_fit else R.string.files_pdf_zoom_2x),
-                onClick = { zoomed2x = !zoomed2x },
-                modifier = Modifier.testTag("files_pdf_zoom_toggle"),
-            )
+
+    when {
+        failed -> ErrorCard(
+            ErrorInfo("Can't preview this PDF", "It may be damaged or password-protected. Use Open with.", true, "FG-PDF"),
+            modifier,
+        )
+        loading || session == null -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val pageWidth = if (zoomed2x) maxWidth * 2f else maxWidth
-            val hScroll = rememberScrollState()
-            val listModifier = if (zoomed2x) {
-                Modifier.fillMaxSize().horizontalScroll(hScroll)
-            } else {
-                Modifier.fillMaxSize()
-            }
-            LazyColumn(
-                modifier = listModifier.padding(horizontal = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(List(r.pageCount) { it }) { _, index ->
-                    val bmp by produceBitmap(r, index, pageCache, zoomed2x)
-                    bmp?.let {
-                        Image(
-                            bitmap = it.asImageBitmap(),
-                            contentDescription = "Page ${index + 1}",
-                            modifier = Modifier.width(pageWidth),
-                            contentScale = ContentScale.FillWidth,
-                        )
+        else -> {
+            val activeSession = session ?: return
+            Column(modifier.fillMaxSize()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        stringResource(R.string.files_pdf_page_count, activeSession.pageCount),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FarFilterPill(
+                        selected = zoomed2x,
+                        label = stringResource(if (zoomed2x) R.string.files_pdf_zoom_fit else R.string.files_pdf_zoom_2x),
+                        onClick = { zoomed2x = !zoomed2x },
+                        modifier = Modifier.testTag("files_pdf_zoom_toggle"),
+                    )
+                }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val pageWidth = if (zoomed2x) maxWidth * 2f else maxWidth
+                    val hScroll = rememberScrollState()
+                    val listModifier = if (zoomed2x) {
+                        Modifier.fillMaxSize().horizontalScroll(hScroll)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    LazyColumn(
+                        modifier = listModifier.padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(List(activeSession.pageCount) { it }) { _, index ->
+                            val bmp by produceBitmap(activeSession, index, pageCache, zoomed2x)
+                            bmp?.let {
+                                Image(
+                                    bitmap = it.asImageBitmap(),
+                                    contentDescription = "Page ${index + 1}",
+                                    modifier = Modifier.width(pageWidth),
+                                    contentScale = ContentScale.FillWidth,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -779,15 +892,13 @@ private fun PdfPreview(uri: Uri, modifier: Modifier) {
     }
 }
 
-private val pdfLock = Any()
-
 @Composable
 private fun produceBitmap(
-    r: PdfRenderer,
+    session: PdfDocumentSession,
     index: Int,
     cache: LruCache<Int, Bitmap>,
     zoomed2x: Boolean,
-) = produceState<Bitmap?>(cache.get(index * 2 + if (zoomed2x) 1 else 0), r, index, zoomed2x) {
+) = produceState<Bitmap?>(cache.get(index * 2 + if (zoomed2x) 1 else 0), session, index, zoomed2x) {
     val cacheKey = index * 2 + if (zoomed2x) 1 else 0
     val cached = cache.get(cacheKey)
     if (cached != null && !cached.isRecycled) {
@@ -795,17 +906,11 @@ private fun produceBitmap(
         return@produceState
     }
     value = withContext(Dispatchers.Default) {
-        runCatching {
-            synchronized(pdfLock) {
-                r.openPage(index).use { p ->
-                    val w = if (zoomed2x) 1800 else 1080
-                    val h = (w.toFloat() / p.width * p.height).toInt().coerceAtLeast(1)
-                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-                        it.eraseColor(Color.WHITE)
-                        p.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    }
-                }
-            }
-        }.getOrNull()?.also { bmp -> cache.put(cacheKey, bmp) }
+        if (session.isClosed) return@withContext null
+        val rendered = session.renderPage(index, if (zoomed2x) 1800 else 1080)
+        if (rendered != null && !session.isClosed) {
+            cache.put(cacheKey, rendered)
+        }
+        rendered
     }
 }
