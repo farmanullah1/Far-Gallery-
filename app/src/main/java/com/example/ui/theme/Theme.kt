@@ -341,7 +341,7 @@ fun rememberSystemReducedMotion(): Boolean {
     return reduced
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -368,18 +368,20 @@ fun FarTheme(
     }
     val amoled = dark && mode == ThemeMode.Amoled
     val ctx = LocalContext.current
-    val baseScheme: ColorScheme = when {
-        highContrast -> if (dark) darkScheme(accent, amoled = true, highContrast = true) else lightScheme(accent, highContrast = true)
-        useDynamicColor && Build.VERSION.SDK_INT >= 31 ->
-            runCatching {
-                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-            }.getOrElse {
-                if (dark) darkScheme(accent, amoled) else lightScheme(accent)
-            }
-        dark -> darkScheme(accent, amoled)
-        else -> lightScheme(accent)
+    val scheme = remember(highContrast, dark, amoled, accent, useDynamicColor, ctx) {
+        val baseScheme: ColorScheme = when {
+            highContrast -> if (dark) darkScheme(accent, amoled = true, highContrast = true) else lightScheme(accent, highContrast = true)
+            useDynamicColor && Build.VERSION.SDK_INT >= 31 ->
+                runCatching {
+                    if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+                }.getOrElse {
+                    if (dark) darkScheme(accent, amoled) else lightScheme(accent)
+                }
+            dark -> darkScheme(accent, amoled)
+            else -> lightScheme(accent)
+        }
+        enforceThemeContrast(baseScheme, dark, amoled || (highContrast && dark))
     }
-    val scheme = enforceThemeContrast(baseScheme, dark, amoled || (highContrast && dark))
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -398,13 +400,20 @@ fun FarTheme(
     val systemReducedMotion = rememberSystemReducedMotion()
     val effectiveReducedMotion = reduceMotion || systemReducedMotion
 
+    val glassTokens = remember(dark, amoled, highContrast) {
+        if (dark) darkGlass(amoled, highContrast) else lightGlass(highContrast)
+    }
+    val semanticColors = remember(dark, amoled, highContrast) {
+        if (dark) darkSemanticColors(amoled, highContrast) else lightSemanticColors(highContrast)
+    }
+
     CompositionLocalProvider(
-        LocalGlass provides (if (dark) darkGlass(amoled, highContrast) else lightGlass(highContrast)),
+        LocalGlass provides glassTokens,
         LocalReducedMotion provides effectiveReducedMotion,
         LocalReduceTransparency provides (reduceTransparency || highContrast),
         LocalIsDark provides dark,
         LocalHapticsEnabled provides hapticsEnabled,
-        LocalSemanticColors provides (if (dark) darkSemanticColors(amoled, highContrast) else lightSemanticColors(highContrast)),
+        LocalSemanticColors provides semanticColors,
         LocalContentColor provides scheme.onBackground,
     ) {
         MaterialTheme(colorScheme = scheme, typography = FarTypography, shapes = FarShapes) {

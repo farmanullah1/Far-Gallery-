@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.common.FarResult
 import com.example.core.common.farCatching
+import com.example.core.common.openOutputStreamResilient
 import com.example.core.storage.DocumentOps
 import com.example.core.storage.ZipInspection
 import com.example.ui.components.FarFilterPill
@@ -390,6 +393,7 @@ private fun ZipPreview(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TextPreview(uri: Uri, modifier: Modifier) {
     val ctx = LocalContext.current
@@ -422,76 +426,84 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
                 if (showFind) filterTextLines(allLines, findQuery) else filterTextLines(allLines, "")
             }
             Column(modifier.fillMaxSize()) {
-                Row(
+                FlowRow(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         if (showFind && findQuery.isNotBlank()) stringResource(R.string.files_preview_matches, visibleLines.size)
                         else stringResource(R.string.files_preview_matches, allLines.size),
                         style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.CenterVertically),
                     )
-                    if (!editing) {
-                        TextButton(
-                            onClick = {
-                                showFind = !showFind
-                                if (!showFind) findQuery = ""
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_find_button"),
-                        ) {
-                            Icon(Icons.Filled.Search, null, Modifier.size(16.dp))
-                            Text(" " + stringResource(R.string.files_preview_find))
-                        }
-                        TextButton(
-                            onClick = {
-                                draftText = result.text
-                                saveFeedback = null
-                                editing = true
-                            },
-                            enabled = !result.truncated,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_edit_button"),
-                        ) {
-                            Icon(Icons.Filled.Edit, null, Modifier.size(16.dp))
-                            Text(" " + stringResource(R.string.files_preview_edit))
-                        }
-                    } else {
-                        TextButton(
-                            onClick = { editing = false },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    val saved = withContext(Dispatchers.IO) {
-                                        farCatching {
-                                            val os = ctx.contentResolver.openOutputStream(uri, "wt")
-                                                ?: throw IOException("Write stream unavailable")
-                                            os.use { it.write(draftText.toByteArray(Charsets.UTF_8)) }
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!editing) {
+                            TextButton(
+                                onClick = {
+                                    showFind = !showFind
+                                    if (!showFind) findQuery = ""
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_find_button"),
+                            ) {
+                                Icon(Icons.Filled.Search, null, Modifier.size(16.dp))
+                                Text(" " + stringResource(R.string.files_preview_find), maxLines = 1, softWrap = false)
+                            }
+                            TextButton(
+                                onClick = {
+                                    draftText = result.text
+                                    saveFeedback = null
+                                    editing = true
+                                },
+                                enabled = !result.truncated,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_edit_button"),
+                            ) {
+                                Icon(Icons.Filled.Edit, null, Modifier.size(16.dp))
+                                Text(" " + stringResource(R.string.files_preview_edit), maxLines = 1, softWrap = false)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { editing = false },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.action_cancel), maxLines = 1, softWrap = false)
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val saved = withContext(Dispatchers.IO) {
+                                            farCatching {
+                                                val os = ctx.contentResolver.openOutputStreamResilient(uri)
+                                                    ?: throw IOException("Write stream unavailable")
+                                                os.use { it.write(draftText.toByteArray(Charsets.UTF_8)) }
+                                            }
+                                        }
+                                        when (saved) {
+                                            is FarResult.Ok -> {
+                                                loaded = FarResult.Ok(TextLoadResult(draftText, truncated = false))
+                                                editing = false
+                                                saveFeedback = true to ctx.getString(R.string.files_preview_saved)
+                                            }
+                                            is FarResult.Err -> {
+                                                saveFeedback = false to ctx.getString(R.string.files_preview_save_failed)
+                                            }
                                         }
                                     }
-                                    when (saved) {
-                                        is FarResult.Ok -> {
-                                            loaded = FarResult.Ok(TextLoadResult(draftText, truncated = false))
-                                            editing = false
-                                            saveFeedback = true to ctx.getString(R.string.files_preview_saved)
-                                        }
-                                        is FarResult.Err -> {
-                                            saveFeedback = false to ctx.getString(R.string.files_preview_save_failed)
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_save_button"),
-                        ) {
-                            Icon(Icons.Filled.Save, null, Modifier.size(16.dp))
-                            Text(" " + stringResource(R.string.files_preview_save))
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("file_preview_save_button"),
+                            ) {
+                                Icon(Icons.Filled.Save, null, Modifier.size(16.dp))
+                                Text(" " + stringResource(R.string.files_preview_save), maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -594,6 +606,7 @@ private fun TextPreview(uri: Uri, modifier: Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HexPreview(uri: Uri, modifier: Modifier) {
     val ctx = LocalContext.current
@@ -647,31 +660,36 @@ private fun HexPreview(uri: Uri, modifier: Modifier) {
                             modifier = Modifier.testTag("files_preview_hex_signature"),
                         )
                     }
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             stringResource(R.string.files_hex_offset_range, offsetBytes, bytes.size),
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("files_hex_offset_label"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically).testTag("files_hex_offset_label"),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             TextButton(
                                 onClick = { offsetBytes = (offsetBytes - 4096).coerceAtLeast(0) },
                                 enabled = offsetBytes > 0,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("files_hex_prev"),
                             ) {
-                                Text(stringResource(R.string.files_hex_prev))
+                                Text(stringResource(R.string.files_hex_prev), maxLines = 1, softWrap = false)
                             }
                             TextButton(
                                 onClick = { offsetBytes += 4096 },
                                 enabled = page.hasMore,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("files_hex_next"),
                             ) {
-                                Text(stringResource(R.string.files_hex_next))
+                                Text(stringResource(R.string.files_hex_next), maxLines = 1, softWrap = false)
                             }
                         }
                     }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -271,6 +272,7 @@ fun StorageAnalyzerScreen(
                             .widthIn(max = 720.dp)
                             .fillMaxWidth()
                             .glass(glass, RoundedCornerShape(24.dp), GlassKind.Bar)
+                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -290,7 +292,12 @@ fun StorageAnalyzerScreen(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("storage_trash_selected_button"),
                         ) {
-                            Text(stringResource(R.string.storage_trash_selected, chosenUris.size))
+                            Text(
+                                stringResource(R.string.storage_trash_selected, chosenUris.size),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -323,7 +330,7 @@ fun StorageAnalyzerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            item {
+                            item(key = "mode_breakdown") {
                                 FarFilterPill(
                                     label = stringResource(R.string.storage_breakdown),
                                     selected = cardMode == 0,
@@ -332,7 +339,7 @@ fun StorageAnalyzerScreen(
                                 )
                             }
                             if (summary.folderSlices.isNotEmpty()) {
-                                item {
+                                item(key = "mode_treemap") {
                                     FarFilterPill(
                                         label = stringResource(R.string.storage_treemap_title),
                                         selected = cardMode == 1,
@@ -342,7 +349,7 @@ fun StorageAnalyzerScreen(
                                 }
                             }
                             if (summary.suggestions.isNotEmpty()) {
-                                item {
+                                item(key = "mode_tidy") {
                                     FarFilterPill(
                                         label = stringResource(R.string.storage_cleanup_suggestions),
                                         selected = cardMode == 2,
@@ -356,7 +363,7 @@ fun StorageAnalyzerScreen(
                             1 -> if (summary.totalBytes > 0L) {
                                 summary.folderSlices.chunked(2).forEach { pair ->
                                     Row(
-                                        Modifier.fillMaxWidth().height(60.dp),
+                                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         pair.forEach { slice ->
@@ -364,6 +371,7 @@ fun StorageAnalyzerScreen(
                                             Column(
                                                 Modifier
                                                     .weight(weight)
+                                                    .defaultMinSize(minHeight = 64.dp)
                                                     .fillMaxHeight()
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .background(slice.color.copy(alpha = 0.16f))
@@ -440,14 +448,26 @@ fun StorageAnalyzerScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            Modifier.weight(1f).padding(end = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
                                             Box(Modifier.size(10.dp).background(b.color, CircleShape))
-                                            Text("${b.label} (${b.count})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                            Text(
+                                                "${b.label} (${b.count})",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                         Text(
                                             Formatter.formatFileSize(ctx, b.bytes),
                                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
                                         )
                                     }
                                 }
@@ -470,7 +490,7 @@ fun StorageAnalyzerScreen(
                             "> 25 MB" to 25L * 1024 * 1024,
                             "> 100 MB" to 100L * 1024 * 1024,
                         )
-                        items(thresholds) { (label, minB) ->
+                        items(thresholds, key = { it.second }) { (label, minB) ->
                             FarFilterPill(
                                 label = label,
                                 selected = thresholdBytes == minB,
@@ -479,7 +499,7 @@ fun StorageAnalyzerScreen(
                         }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(StorageCategoryFilter.entries) { cat ->
+                        items(StorageCategoryFilter.entries, key = { it.name }) { cat ->
                             FarFilterPill(
                                 label = stringResource(cat.labelRes),
                                 selected = category == cat,

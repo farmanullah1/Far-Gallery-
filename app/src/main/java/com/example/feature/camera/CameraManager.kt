@@ -22,6 +22,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.MeteringPoint
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -98,6 +99,8 @@ class FarCameraManager(private val context: Context) {
     }
     private var recording: Recording? = null
     private var qrScanner: BarcodeScanner? = null
+    @Volatile
+    private var qrEpoch: Long = 0L
     private val mainExecutor get() = ContextCompat.getMainExecutor(context)
 
     suspend fun capabilities(): CameraCapabilities? = runCatching {
@@ -108,7 +111,7 @@ class FarCameraManager(private val context: Context) {
         if (!ready) return null
         var info = controller.cameraInfo
         if (info == null) {
-            repeat(15) {
+            repeat(25) {
                 delay(100)
                 info = controller.cameraInfo
                 if (info != null) return@repeat
@@ -157,6 +160,7 @@ class FarCameraManager(private val context: Context) {
     var mirrorFrontCamera: Boolean = true
 
     fun setMode(mode: CameraMode) {
+        qrEpoch++
         runCatching { controller.clearImageAnalysisAnalyzer() }
         runCatching { qrScanner?.close() }
         qrScanner = null
@@ -167,11 +171,18 @@ class FarCameraManager(private val context: Context) {
     }
 
     fun setZoom(ratio: Float) {
-        controller.setZoomRatio(ratio)
+        val zoomState = controller.cameraInfo?.zoomState?.value
+        val bounded = if (zoomState != null && zoomState.maxZoomRatio >= zoomState.minZoomRatio) {
+            ratio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        } else {
+            ratio.coerceAtLeast(0.1f)
+        }
+        controller.setZoomRatio(bounded)
     }
 
     fun setVideoQuality(option: VideoQualityOption) {
-        controller.videoCaptureQualitySelector = QualitySelector.from(optionToQuality(option))
+        val q = optionToQuality(option)
+        controller.videoCaptureQualitySelector = QualitySelector.from(q, FallbackStrategy.lowerQualityOrHigherThan(q))
     }
 
     fun setFlash(mode: FlashMode) {
@@ -270,31 +281,48 @@ class FarCameraManager(private val context: Context) {
 
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     fun enableQr(onFound: (String) -> Unit) {
+        val myEpoch = ++qrEpoch
         runCatching { MlKitContext.initializeIfNeeded(context.applicationContext) }
+        runCatching { controller.clearImageAnalysisAnalyzer() }
         runCatching { qrScanner?.close() }
         val scanner = BarcodeScanning.getClient().also { qrScanner = it }
         controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
         controller.setImageAnalysisBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
         controller.setImageAnalysisAnalyzer(mainExecutor) { proxy ->
+            if (qrEpoch != myEpoch) {
+                proxy.close()
+                return@setImageAnalysisAnalyzer
+            }
             val media = proxy.image
             if (media == null) {
                 proxy.close()
                 return@setImageAnalysisAnalyzer
             }
-            scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
-                .addOnSuccessListener { list -> list.firstOrNull()?.rawValue?.let(onFound) }
-                .addOnCompleteListener { proxy.close() }
+            val started = runCatching {
+                scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
+                    .addOnSuccessListener { list ->
+                        if (qrEpoch == myEpoch) {
+                            list.firstOrNull()?.rawValue?.let(onFound)
+                        }
+                    }
+                    .addOnCompleteListener { proxy.close() }
+            }.isSuccess
+            if (!started) {
+                proxy.close()
+            }
         }
     }
 
     fun disableQr(mode: CameraMode) {
-        controller.clearImageAnalysisAnalyzer()
+        qrEpoch++
+        runCatching { controller.clearImageAnalysisAnalyzer() }
         runCatching { qrScanner?.close() }
         qrScanner = null
         setMode(mode)
     }
 
     fun unbind() {
+        qrEpoch++
         runCatching { recording?.stop() }
         recording = null
         runCatching { controller.enableTorch(false) }
@@ -377,6 +405,9 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         initJob = viewModelScope.launch {
             _state.update { it.copy(error = null) }
             val c = manager.capabilities()
+            if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != true || activeHostCount <= 0) {
+                return@launch
+            }
             if (c == null) {
                 LocalDiagnostics.recordEvent(getApplication(), "FG-CAM-NONE", "camera_init", "capabilities null")
                 _state.update {
@@ -393,7 +424,12 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 val chosenQuality = reconcileVideoQuality(_state.value.videoQuality, c.supportedVideoQualities)
                 runCatching { manager.setVideoQuality(chosenQuality) }
-                _state.update { it.copy(videoQuality = chosenQuality) }
+                _state.update {
+                    it.copy(
+                        error = if (it.error?.code == "FG-CAM-NONE") null else it.error,
+                        videoQuality = chosenQuality,
+                    )
+                }
             }
             _caps.value = c
         }
@@ -575,6 +611,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(aeAfLocked = false, zoom = 1f, exposureEv = 0f) }
         viewModelScope.launch {
             manager.capabilities()?.let { c ->
+                if (activeHostCount <= 0) return@launch
                 val boundedZoom = 1f.coerceIn(c.minZoom, c.maxZoom)
                 val chosenQuality = reconcileVideoQuality(_state.value.videoQuality, c.supportedVideoQualities)
                 runCatching {

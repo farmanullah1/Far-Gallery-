@@ -96,18 +96,19 @@ class VaultRepository(
                 val fileName = "$id.bin"
                 val destFile = File(dir, fileName)
 
-                val enc = resolver.openInputStream(uri)?.use { input ->
-                    crypto.encryptStreamToFile(input, destFile)
-                } ?: throw IOException("Unable to read source media")
-
                 val dims = if (!isVideo) {
                     runCatching {
-                        val plain = crypto.decryptFileToBytes(destFile, enc.ivHex)
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(plain, 0, plain.size, opts)
+                        resolver.openInputStream(uri)?.use { stream ->
+                            BitmapFactory.decodeStream(stream, null, opts)
+                        }
                         opts.outWidth.coerceAtLeast(0) to opts.outHeight.coerceAtLeast(0)
                     }.getOrDefault(0 to 0)
                 } else 0 to 0
+
+                val enc = resolver.openInputStream(uri)?.use { input ->
+                    crypto.encryptStreamToFile(input, destFile)
+                } ?: throw IOException("Unable to read source media")
 
                 val entity = VaultItemEntity(
                     id = id,

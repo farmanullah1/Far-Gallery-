@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,6 +94,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -205,7 +207,6 @@ fun AlbumsScreen(
     var deleting by remember { mutableStateOf<AlbumUi?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
     var albumFilter by remember { mutableStateOf(AlbumFilter.All) }
-    var filterDrawerOpen by remember { mutableStateOf(false) }
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     val sortedAlbums = remember(albums, albumFilter, albumSort) {
         AlbumListLogic.filterAndSort(albums, albumFilter, albumSort)
@@ -325,25 +326,36 @@ fun AlbumsScreen(
                                     )
                                 }
                                 if (a.pinned) {
-                                    Icon(
-                                        Icons.Filled.PushPin,
-                                        "Pinned",
+                                    Box(
                                         Modifier
                                             .align(Alignment.TopStart)
-                                            .padding(10.dp)
-                                            .size(16.dp),
-                                        tint = Color.White,
-                                    )
+                                            .padding(8.dp)
+                                            .size(28.dp)
+                                            .background(Color.Black.copy(0.46f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.PushPin,
+                                            "Pinned",
+                                            Modifier.size(15.dp),
+                                            tint = Color.White,
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = { menu = true },
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .size(48.dp)
-                                        .padding(8.dp)
-                                        .background(Color.Black.copy(0.42f), CircleShape),
+                                        .size(48.dp),
                                 ) {
-                                    Icon(Icons.Filled.MoreVert, "Album options", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Box(
+                                        Modifier
+                                            .size(30.dp)
+                                            .background(Color.Black.copy(0.46f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Filled.MoreVert, "Album options", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     DropdownMenuItem(
@@ -376,7 +388,7 @@ fun AlbumsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "${a.count}",
+                                pluralStringResource(R.plurals.item_count, a.count, a.count),
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -403,6 +415,9 @@ fun AlbumsScreen(
                         stringResource(R.string.albums_title),
                         style = MaterialTheme.typography.displayLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box {
@@ -464,33 +479,6 @@ fun AlbumsScreen(
                             onClick = { albumFilter = f },
                             modifier = Modifier.testTag("album_filter_${f.name.lowercase()}"),
                         )
-                    }
-                    item(key = "album_sort_drawer_toggle") {
-                        FarFilterPill(
-                            label = stringResource(R.string.filter_sort),
-                            selected = filterDrawerOpen || albumSort != AlbumSort.Pinned,
-                            leadingIcon = Icons.Filled.Tune,
-                            onClick = { filterDrawerOpen = !filterDrawerOpen },
-                            modifier = Modifier.testTag("album_filters_toggle"),
-                        )
-                    }
-                }
-
-                FarFilterDrawer(visible = filterDrawerOpen, glass = glass) {
-                    Text(
-                        stringResource(R.string.albums_sort),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(AlbumSort.entries, key = { it.name }) { s ->
-                            FarFilterPill(
-                                label = s.label,
-                                selected = albumSort == s,
-                                onClick = { onAlbumSortChange(s) },
-                                modifier = Modifier.testTag("album_sort_pill_${s.name.lowercase()}"),
-                            )
-                        }
                     }
                 }
             }
@@ -685,6 +673,7 @@ fun SearchScreen(
                 Modifier
                     .fillMaxSize()
                     .glassSource(glass)
+                    .imePadding()
                     .padding(top = topInset),
             ) {
                 when {
@@ -904,6 +893,9 @@ fun SearchScreen(
                         stringResource(R.string.nav_search),
                         style = MaterialTheme.typography.displayLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (hasActiveFilter && onSaveSearch != null) {

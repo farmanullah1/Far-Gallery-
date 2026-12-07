@@ -1,19 +1,31 @@
 package com.example
 
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import androidx.paging.PagingSource
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.common.AppLockStateHolder
 import com.example.core.common.ErrorCause
 import com.example.core.common.ErrorLogEngine
 import com.example.core.common.ErrorLogRecord
 import com.example.core.common.ErrorSeverity
 import com.example.core.common.ErrorStatus
+import com.example.core.common.FarError
+import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
+import com.example.core.common.openOutputStreamResilient
 import com.example.core.database.ErrorLogRepository
 import com.example.core.database.FarDatabase
+import com.example.core.database.MetadataBackup
+import com.example.core.media.ExifScrubber
 import com.example.core.media.GalleryViewModel
 import com.example.core.media.MediaDataSource
 import com.example.core.media.MediaFilter
@@ -21,8 +33,8 @@ import com.example.core.media.MediaLibraryStats
 import com.example.core.media.MediaPagingSource
 import com.example.core.media.MediaRepository
 import com.example.core.media.MediaRow
+import com.example.core.media.SelectionStore
 import com.example.core.media.SortKey
-import com.example.core.common.FarResult
 import com.example.core.vault.IdentityDocType
 import com.example.core.vault.VaultCrypto
 import com.example.core.vault.VaultKeyProvider
@@ -34,6 +46,7 @@ import com.example.feature.editor.EditorEngine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import com.example.feature.files.FilesViewModel
 import com.example.feature.files.PdfBackend
 import com.example.feature.files.PdfDocumentSession
 import com.example.feature.files.computeBoundedPdfBitmapSize
@@ -58,6 +71,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -137,9 +151,14 @@ class StabilityAndCrashFixesTest {
 
     @Test
     fun errorLogRepository_concurrentFlushSpoolSerializesWithoutDuplicateInserts() = runBlocking {
+        val isolatedFilesDir = File(app.cacheDir, "test_spool_${System.nanoTime()}").apply { mkdirs() }
+        val isolatedCtx = object : android.content.ContextWrapper(app) {
+            override fun getFilesDir(): File = isolatedFilesDir
+            override fun getApplicationContext(): android.content.Context = this
+        }
         repeat(6) { idx ->
             ErrorLogEngine.appendToSpoolSync(
-                app,
+                isolatedCtx,
                 ErrorLogRecord(
                     id = "err_$idx",
                     timestampMs = 1_000L + idx,
@@ -162,16 +181,17 @@ class StabilityAndCrashFixesTest {
             .allowMainThreadQueries()
             .build()
         try {
-            val repo = ErrorLogRepository(app, db.errorLogs())
+            val repo = ErrorLogRepository(isolatedCtx, db.errorLogs())
             val counts = (1..4).map {
                 async(Dispatchers.Default) { repo.flushSpool() }
             }.awaitAll()
 
             assertEquals(6, counts.sum())
             assertEquals(6, repo.allSnapshot().size)
-            assertTrue(ErrorLogEngine.readSpool(app).isEmpty())
+            assertTrue(ErrorLogEngine.readSpool(isolatedCtx).isEmpty())
         } finally {
             db.close()
+            isolatedFilesDir.deleteRecursively()
         }
     }
 
@@ -418,5 +438,201 @@ class StabilityAndCrashFixesTest {
             applyCrop = true,
         )
         assertSame(bmp, out)
+    }
+
+    @Test
+    fun appLockStateHolder_authenticatingGuardsPreventImmediateReLockLoop() {
+        AppLockStateHolder.resetForTests()
+        try {
+            AppLockStateHolder.syncSettingsLoaded(true)
+            assertTrue(AppLockStateHolder.locked.value)
+
+            AppLockStateHolder.setAuthenticating(true)
+            AppLockStateHolder.onBackgroundEntered(isChangingConfigurations = false, nowElapsedMs = 1_000L)
+            AppLockStateHolder.onForegroundEntered(enabled = true, timeoutSec = 0, nowElapsedMs = 2_000L)
+            AppLockStateHolder.onUnlocked(nowElapsedMs = 3_000L)
+            assertFalse(AppLockStateHolder.locked.value)
+
+            // OS credential sheet re-entering background while authenticating must not trigger 0s re-lock.
+            AppLockStateHolder.setAuthenticating(true)
+            AppLockStateHolder.onBackgroundEntered(isChangingConfigurations = false, nowElapsedMs = 4_000L)
+            AppLockStateHolder.onForegroundEntered(enabled = true, timeoutSec = 0, nowElapsedMs = 5_000L)
+            assertFalse(AppLockStateHolder.locked.value)
+
+            AppLockStateHolder.setAuthenticating(false)
+            AppLockStateHolder.onBackgroundEntered(isChangingConfigurations = false, nowElapsedMs = 6_000L)
+            AppLockStateHolder.onForegroundEntered(enabled = true, timeoutSec = 0, nowElapsedMs = 7_000L)
+            assertTrue(AppLockStateHolder.locked.value)
+        } finally {
+            AppLockStateHolder.resetForTests()
+        }
+    }
+
+    @Test
+    fun selectionStore_spillThresholdReturnsCompleteSnapshotAndChunks() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(app, FarDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val store = SelectionStore(db.selectionSessions(), this, spillThreshold = 10)
+            val expected = (1L..25L).toList()
+            store.setAll(expected)
+
+            assertTrue(store.isRoomBacked.value)
+            assertEquals(25, store.count.value)
+            assertEquals(expected, store.snapshotAll())
+
+            val chunkedCollected = ArrayList<Long>()
+            store.forEachChunk(chunkSize = 7) { chunk ->
+                chunkedCollected.addAll(chunk)
+            }
+            assertEquals(expected, chunkedCollected)
+
+            store.clear()
+            assertFalse(store.isRoomBacked.value)
+            assertEquals(0, store.count.value)
+            assertTrue(store.snapshotAll().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun openOutputStreamResilient_fallsBackWhenWtRejected() {
+        val outFile = File.createTempFile("resilient_stream_", ".txt", app.cacheDir)
+        try {
+            val authority = "com.example.test.wtfallback"
+            val provider = object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor? = null
+                override fun getType(uri: Uri): String? = "text/plain"
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+                override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
+                    if (mode == "wt") throw UnsupportedOperationException("wt mode not supported")
+                    val pfd = ParcelFileDescriptor.open(outFile, ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE)
+                    return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
+                }
+            }
+            val info = android.content.pm.ProviderInfo().apply {
+                this.authority = authority
+            }
+            provider.attachInfo(app, info)
+            org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, provider)
+            val uri = Uri.parse("content://$authority/doc/1")
+            app.contentResolver.openOutputStreamResilient(uri)!!.use { stream ->
+                stream.write("fallback ok".toByteArray())
+            }
+            assertEquals("fallback ok", outFile.readText())
+        } finally {
+            outFile.delete()
+        }
+    }
+
+    @Test
+    fun exifScrubber_pruneStaleShareFiles_retainsRecentAndDeletesExpired() {
+        val dir = File(app.cacheDir, "test_share_prune_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val now = 1_700_000_000_000L
+            val stale = File(dir, "clean_old.jpg").apply {
+                writeBytes(byteArrayOf(1, 2, 3))
+                setLastModified(now - 20L * 60L * 1000L)
+            }
+            val recent = File(dir, "clean_recent.jpg").apply {
+                writeBytes(byteArrayOf(4, 5, 6))
+                setLastModified(now - 60L * 1000L)
+            }
+            ExifScrubber.pruneStaleShareFiles(dir, nowMs = now)
+            assertFalse(stale.exists())
+            assertTrue(recent.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun metadataBackup_importFromUri_rejectsOversizedDeclaredStream() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(app, FarDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val authority = "com.example.test.oversizedbackup"
+            val provider = object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor {
+                    val cols = projection ?: arrayOf(OpenableColumns.SIZE)
+                    return android.database.MatrixCursor(cols).apply {
+                        addRow(Array<Any>(cols.size) { 40L * 1024L * 1024L })
+                    }
+                }
+                override fun getType(uri: Uri): String = "application/json"
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+                override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? = null
+            }
+            val info = android.content.pm.ProviderInfo().apply { this.authority = authority }
+            provider.attachInfo(app, info)
+            org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, provider)
+            val result = MetadataBackup.importFromUri(app, db, Uri.parse("content://$authority/backup.json"))
+            assertTrue(result is FarResult.Err && result.error is FarError.InvalidInput)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun appLockStateHolder_suppressNextBackgroundLock_skipsOneZeroTimeoutLock() {
+        AppLockStateHolder.resetForTests()
+        try {
+            AppLockStateHolder.syncSettingsLoaded(true)
+            AppLockStateHolder.onUnlocked(nowElapsedMs = 1_000L)
+            assertFalse(AppLockStateHolder.locked.value)
+
+            AppLockStateHolder.suppressNextBackgroundLock()
+            AppLockStateHolder.onBackgroundEntered(isChangingConfigurations = false, nowElapsedMs = 2_000L)
+            AppLockStateHolder.onForegroundEntered(enabled = true, timeoutSec = 0, nowElapsedMs = 3_000L)
+            assertFalse(AppLockStateHolder.locked.value)
+
+            AppLockStateHolder.onBackgroundEntered(isChangingConfigurations = false, nowElapsedMs = 4_000L)
+            AppLockStateHolder.onForegroundEntered(enabled = true, timeoutSec = 0, nowElapsedMs = 5_000L)
+            assertTrue(AppLockStateHolder.locked.value)
+        } finally {
+            AppLockStateHolder.resetForTests()
+        }
+    }
+
+    @Test
+    fun filesViewModel_starredAndEmptyStackActions_remainSafe() {
+        val vm = FilesViewModel(app)
+        vm.openPlace("starred")
+        vm.newFolder()
+        vm.cancelOperation()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("starred", vm.ui.value.selectedPlaceId)
+        assertNull(vm.operation.value)
     }
 }

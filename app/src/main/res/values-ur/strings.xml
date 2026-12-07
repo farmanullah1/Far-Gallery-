@@ -156,13 +156,19 @@
     <string name="batch_quality">معیار %1$d%%</string>
     <string name="batch_strip_exif">GPS اور EXIF ڈیٹا ہٹائیں</string>
     <string name="trash_title">حالیہ حذف شدہ</string>
+    <string name="trash_deselect_all">صاف کریں</string>
     <string name="trash_restore_selected">بحال کریں (%1$d)</string>
     <string name="trash_restore_all">سب بحال کریں</string>
+    <string name="trash_delete_selected">حذف کریں (%1$d)</string>
     <string name="trash_empty_all">ٹریش خالی کریں</string>
     <string name="trash_empty_confirm_title">کیا %1$d فائلیں مستقل حذف کر دیں؟</string>
     <string name="trash_empty_confirm_body">اینڈرائیڈ تصدیق مانگے گا۔ مستقل حذف شدہ فائلیں واپس نہیں آ سکیں گی۔</string>
     <string name="trash_empty_title">ٹریش خالی ہے</string>
     <string name="trash_empty_body">حذف شدہ تصاویر اور ویڈیوز مستقل مٹانے سے پہلے یہاں نظر آتی ہیں۔</string>
+    <plurals name="item_count">
+        <item quantity="one">%d آئٹم</item>
+        <item quantity="other">%d آئٹمز</item>
+    </plurals>
 
     <!-- Diagnostics, Tile & Home Widget -->
     <string name="diagnostics_copy_report">رپورٹ کاپی کریں</string>

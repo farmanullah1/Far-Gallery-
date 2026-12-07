@@ -2,6 +2,7 @@ package com.example.feature.viewer
 
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -284,18 +285,34 @@ fun CompareScreen(
                 OutlinedButton(
                     onClick = { onTrash(paneB) },
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("compare_keep_left"),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.08f),
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Icon(Icons.Filled.DeleteOutline, null, Modifier.size(16.dp))
-                    Text(" ${stringResource(R.string.compare_keep_left)}", maxLines = 1)
+                    Text(
+                        " ${stringResource(R.string.compare_keep_left)}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 OutlinedButton(
                     onClick = { onTrash(paneA) },
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("compare_keep_right"),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.28f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.08f),
+                        contentColor = Color.White,
+                    ),
                 ) {
                     Icon(Icons.Filled.DeleteOutline, null, Modifier.size(16.dp))
-                    Text(" ${stringResource(R.string.compare_keep_right)}", maxLines = 1)
+                    Text(
+                        " ${stringResource(R.string.compare_keep_right)}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -312,6 +329,7 @@ private fun CompareMetaPill(
     Column(
         modifier
             .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Text(
@@ -347,13 +365,16 @@ private fun ComparePane(
     var retryNonce by remember(row.uri) { mutableIntStateOf(0) }
     var failed by remember(row.uri, retryNonce) { mutableStateOf(false) }
 
-    fun clamp(o: Offset, s: Float): Offset {
-        val maxX = (boxSize.width * (s - 1f)) / 2f
-        val maxY = (boxSize.height * (s - 1f)) / 2f
+    val currentScale by rememberUpdatedState(scale)
+    val currentOffset by rememberUpdatedState(offset)
+    val currentBoxSize by rememberUpdatedState(boxSize)
+    val currentOnTransform by rememberUpdatedState(onTransform)
+
+    fun clampWithSize(o: Offset, s: Float, size: IntSize): Offset {
+        val maxX = (size.width * (s - 1f)) / 2f
+        val maxY = (size.height * (s - 1f)) / 2f
         return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
     }
-
-    val currentScale by rememberUpdatedState(scale)
 
     Box(
         modifier
@@ -364,27 +385,27 @@ private fun ComparePane(
             .pointerInput(row.uri) {
                 detectTapGestures(
                     onDoubleTap = {
-                        if (currentScale > 1.05f) onTransform(1f, Offset.Zero)
-                        else onTransform(2.5f, Offset.Zero)
+                        if (currentScale > 1.05f) currentOnTransform(1f, Offset.Zero)
+                        else currentOnTransform(2.5f, Offset.Zero)
                     },
                 )
             }
-            .pointerInput(row.uri, scale, offset) {
+            .pointerInput(row.uri) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
-                    var curScale = scale
-                    var curOffset = offset
+                    var curScale = currentScale
+                    var curOffset = currentOffset
                     do {
                         val event = awaitPointerEvent()
                         val multi = event.changes.count { it.pressed } > 1
                         if (multi || curScale > 1f) {
                             curScale = (curScale * event.calculateZoom()).coerceIn(1f, 6f)
-                            curOffset = clamp(curOffset + event.calculatePan(), curScale)
-                            onTransform(curScale, curOffset)
+                            curOffset = clampWithSize(curOffset + event.calculatePan(), curScale, currentBoxSize)
+                            currentOnTransform(curScale, curOffset)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
-                    if (curScale < 1.02f) onTransform(1f, Offset.Zero)
+                    if (curScale < 1.02f) currentOnTransform(1f, Offset.Zero)
                 }
             },
         contentAlignment = Alignment.Center,

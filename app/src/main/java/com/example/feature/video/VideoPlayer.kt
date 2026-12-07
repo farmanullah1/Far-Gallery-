@@ -10,6 +10,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.StatFs
 import android.provider.MediaStore
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -32,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Forward10
@@ -62,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -112,6 +115,7 @@ import com.example.ui.glass.GlassKind
 import com.example.ui.glass.glass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.MonoFont
+import com.example.ui.theme.findActivity
 import com.example.ui.glass.FarGlassState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -122,12 +126,6 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 
 private val speeds = listOf(0.5f, 1f, 1.5f, 2f)
-
-private data class VideoPlayerInit(
-    val player: ExoPlayer?,
-    val initError: ErrorInfo?,
-    val resumeApplied: Boolean,
-)
 
 /** Media3 player + glass controls. Playback failure shows a card with Retry / Open with and never crashes the viewer. */
 @OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -172,22 +170,64 @@ fun VideoPlayer(
     }
 
     val parsedUri = remember(uri) { safeParseMediaUri(uri) }
+    val currentOnOpenWith by rememberUpdatedState(onOpenWith)
+    val currentOnPosition by rememberUpdatedState(onPosition)
     val initialResume = sessionPosMs ?: resumeMs
-    val initState = remember(uri, attempt) {
-        if (parsedUri == null) {
-            VideoPlayerInit(
-                player = null,
-                initError = ErrorInfo(
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var player by remember(parsedUri, attempt) { mutableStateOf<ExoPlayer?>(null) }
+    var initError by remember(parsedUri, attempt) {
+        mutableStateOf(
+            if (parsedUri == null) {
+                ErrorInfo(
                     title = "Can't play this video",
                     whatHappened = "This video link is unavailable or malformed.",
                     originalsSafe = true,
                     code = "FG-VID-URI",
-                    actions = listOf(ErrorAction(ctx.getString(R.string.viewer_open_with), true, onOpenWith)),
-                ),
-                resumeApplied = false,
-            )
+                    actions = listOf(ErrorAction(ctx.getString(R.string.viewer_open_with), true) { currentOnOpenWith() }),
+                )
+            } else null
+        )
+    }
+    var initializing by remember(parsedUri, attempt) { mutableStateOf(parsedUri != null) }
+    var appliedResume by remember(uri, attempt) { mutableStateOf(false) }
+
+    DisposableEffect(ctx, parsedUri, attempt, lifecycleOwner) {
+        if (parsedUri == null) {
+            initializing = false
+            LocalDiagnostics.recordEvent(ctx, "FG-VID-URI", "video_player", "invalid uri")
+            onDispose { }
         } else {
-            var didResume = false
+            var createdPlayer: ExoPlayer? = null
+            val listener = object : Player.Listener {
+                override fun onPlayerError(e: PlaybackException) {
+                    LocalDiagnostics.recordEvent(ctx, "FG-VID-${e.errorCodeName}", "video_player", e.errorCodeName)
+                    runtimeError = ErrorInfo(
+                        title = "Can't play this video",
+                        whatHappened = "This video uses a codec or profile this device can't play.",
+                        originalsSafe = true,
+                        code = "FG-VID-${e.errorCodeName}",
+                        actions = listOf(
+                            ErrorAction(ctx.getString(R.string.action_retry), true) { runtimeError = null; attempt++ },
+                            ErrorAction(ctx.getString(R.string.viewer_open_with), false) { currentOnOpenWith() },
+                        ),
+                    )
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    playing = isPlaying
+                }
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                    val inPip = ctx.findActivity()?.isInPictureInPictureMode == true
+                    val active = createdPlayer
+                    if (!inPip && active?.isPlaying == true) {
+                        runCatching { active.pause() }
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
             val created = runCatching {
                 val audioAttrs = AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -202,60 +242,51 @@ fun VideoPlayer(
                         prepare()
                         initialResume?.takeIf { it > 1000L }?.let {
                             seekTo(it)
-                            didResume = true
+                            appliedResume = true
                         }
                         playWhenReady = !appLocked
-                        addListener(object : Player.Listener {
-                            override fun onPlayerError(e: PlaybackException) {
-                                LocalDiagnostics.recordEvent(ctx, "FG-VID-${e.errorCodeName}", "video_player", e.errorCodeName)
-                                runtimeError = ErrorInfo(
-                                    title = "Can't play this video",
-                                    whatHappened = "This video uses a codec or profile this device can't play.",
-                                    originalsSafe = true,
-                                    code = "FG-VID-${e.errorCodeName}",
-                                    actions = listOf(
-                                        ErrorAction(ctx.getString(R.string.action_retry), true) { runtimeError = null; attempt++ },
-                                        ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
-                                    ),
-                                )
-                            }
-
-                            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                                playing = isPlaying
-                            }
-                        })
+                        addListener(listener)
                     }
             }
             created.fold(
-                onSuccess = { p -> VideoPlayerInit(player = p, initError = null, resumeApplied = didResume) },
+                onSuccess = { p ->
+                    createdPlayer = p
+                    player = p
+                    initError = null
+                    initializing = false
+                },
                 onFailure = { err ->
-                    VideoPlayerInit(
-                        player = null,
-                        initError = ErrorInfo(
-                            title = "Can't play this video",
-                            whatHappened = "The video player could not initialize for this item.",
-                            originalsSafe = true,
-                            code = "FG-VID-INIT",
-                            actions = listOf(
-                                ErrorAction(ctx.getString(R.string.action_retry), true) { runtimeError = null; attempt++ },
-                                ErrorAction(ctx.getString(R.string.viewer_open_with), false, onOpenWith),
-                            ),
+                    LocalDiagnostics.recordEvent(ctx, "FG-VID-INIT", "video_player", err.javaClass.simpleName)
+                    player = null
+                    initializing = false
+                    initError = ErrorInfo(
+                        title = "Can't play this video",
+                        whatHappened = "The video player could not initialize for this item.",
+                        originalsSafe = true,
+                        code = "FG-VID-INIT",
+                        actions = listOf(
+                            ErrorAction(ctx.getString(R.string.action_retry), true) { runtimeError = null; attempt++ },
+                            ErrorAction(ctx.getString(R.string.viewer_open_with), false) { currentOnOpenWith() },
                         ),
-                        resumeApplied = false,
                     )
                 },
             )
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                createdPlayer?.let { p ->
+                    val cur = runCatching { p.currentPosition }.getOrDefault(0L)
+                    if (cur > 0L) sessionPosMs = cur
+                    runCatching { currentOnPosition(cur) }
+                    runCatching { p.removeListener(listener) }
+                    runCatching { p.pause() }
+                    runCatching { p.release() }
+                }
+                player = null
+            }
         }
     }
-    val player = initState.player
-    val error = runtimeError ?: initState.initError
-    var appliedResume by remember(uri, attempt) { mutableStateOf(initState.resumeApplied) }
-    LaunchedEffect(uri, attempt, initState.initError) {
-        val err = initState.initError ?: return@LaunchedEffect
-        val code = err.code ?: "FG-VID"
-        val detail = if (code == "FG-VID-URI") "invalid uri" else "init failure"
-        LocalDiagnostics.recordEvent(ctx, code, "video_player", detail)
-    }
+
+    val error = runtimeError ?: initError
     LaunchedEffect(player, resumeMs, sessionPosMs) {
         val p = player ?: return@LaunchedEffect
         val target = sessionPosMs ?: resumeMs
@@ -270,62 +301,40 @@ fun VideoPlayer(
             runCatching { p.pause() }
         }
     }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(player, lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                val inPip = (ctx as? Activity)?.isInPictureInPictureMode == true
-                if (!inPip && player?.isPlaying == true) {
-                    runCatching { player.pause() }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            player?.let { p ->
-                val cur = runCatching { p.currentPosition }.getOrDefault(0L)
-                if (cur > 0L) sessionPosMs = cur
-                runCatching { onPosition(cur) }
-                runCatching { p.pause() }
-                runCatching { p.release() }
-            }
-        }
-    }
     LaunchedEffect(player) {
-        if (player == null) return@LaunchedEffect
+        val p = player ?: return@LaunchedEffect
         while (true) {
             runCatching {
-                pos = player.currentPosition.coerceAtLeast(0L)
-                dur = player.duration.coerceAtLeast(0L)
+                pos = p.currentPosition.coerceAtLeast(0L)
+                dur = p.duration.coerceAtLeast(0L)
             }
             delay(250)
         }
     }
 
     Box(modifier.fillMaxSize()) {
-        if (error != null || player == null) {
+        val activePlayer = player
+        if (error != null) {
             ErrorCard(
-                error ?: ErrorInfo(
-                    title = "Can't play this video",
-                    whatHappened = "The video player could not initialize.",
-                    originalsSafe = true,
-                    code = "FG-VID-NULL",
-                    actions = listOf(ErrorAction(ctx.getString(R.string.viewer_open_with), true, onOpenWith)),
-                ),
+                error,
                 Modifier.align(Alignment.Center),
+            )
+        } else if (activePlayer == null) {
+            InactiveVideoPreview(
+                uri = uri,
+                modifier = Modifier.fillMaxSize(),
             )
         } else {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(player, dur) {
+                    .pointerInput(activePlayer, dur) {
                         detectTapGestures(
                             onDoubleTap = { offset ->
                                 val deltaMs = if (offset.x < size.width / 2f) -10_000L else 10_000L
                                 val maxDur = dur.takeIf { it > 0L } ?: Long.MAX_VALUE
-                                val target = (player.currentPosition + deltaMs).coerceIn(0L, maxDur)
-                                runCatching { player.seekTo(target) }
+                                val target = (activePlayer.currentPosition + deltaMs).coerceIn(0L, maxDur)
+                                runCatching { activePlayer.seekTo(target) }
                                 seekFlashLabel = if (deltaMs < 0L) "-10s" else "+10s"
                                 seekFlashSeq++
                             },
@@ -334,14 +343,14 @@ fun VideoPlayer(
             ) {
                 AndroidView(
                     factory = {
-                        PlayerView(it).apply {
-                            this.player = player
+                        (LayoutInflater.from(it).inflate(R.layout.far_video_player_view, null, false) as PlayerView).apply {
+                            this.player = activePlayer
                             useController = false
                         }
                     },
                     update = { view ->
-                        if (view.player !== player) {
-                            view.player = player
+                        if (view.player !== activePlayer) {
+                            view.player = activePlayer
                         }
                     },
                     onReset = { view ->
@@ -381,7 +390,7 @@ fun VideoPlayer(
             ) {
                 Slider(
                     value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                    onValueChange = { if (dur > 0) runCatching { player.seekTo((it * dur).toLong()) } },
+                    onValueChange = { if (dur > 0) runCatching { activePlayer.seekTo((it * dur).toLong()) } },
                 )
                 Row(
                     Modifier.fillMaxWidth(),
@@ -392,25 +401,31 @@ fun VideoPlayer(
                         "${clock(pos)} / ${clock(dur)}",
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(end = 8.dp),
                     )
                     Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
-                            onClick = { runCatching { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) } },
+                            onClick = { runCatching { activePlayer.seekTo((activePlayer.currentPosition - 10_000L).coerceAtLeast(0L)) } },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Filled.Replay10, stringResource(R.string.video_back_10s), tint = Color.White)
                         }
                         IconButton(
-                            onClick = { runCatching { if (player.isPlaying) player.pause() else player.play() } },
+                            onClick = { runCatching { if (activePlayer.isPlaying) activePlayer.pause() else activePlayer.play() } },
                             modifier = Modifier.size(48.dp).testTag("video_play_pause"),
                         ) {
                             Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = Color.White)
                         }
                         IconButton(
-                            onClick = { runCatching { player.seekTo((player.currentPosition + 10_000L).coerceAtMost(dur.coerceAtLeast(0L))) } },
+                            onClick = { runCatching { activePlayer.seekTo((activePlayer.currentPosition + 10_000L).coerceAtMost(dur.coerceAtLeast(0L))) } },
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Filled.Forward10, stringResource(R.string.video_forward_10s), tint = Color.White)
@@ -418,11 +433,11 @@ fun VideoPlayer(
                         TextButton(
                             onClick = {
                                 speedIdx = (speedIdx + 1) % speeds.size
-                                runCatching { player.setPlaybackSpeed(speeds[speedIdx]) }
+                                runCatching { activePlayer.setPlaybackSpeed(speeds[speedIdx]) }
                             },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) { Text("${speeds[speedIdx]}×", color = Color.White) }
-                        AudioTrackButton(player)
+                        AudioTrackButton(activePlayer)
                         IconButton(
                             onClick = { onFrameGrab(pos) },
                             modifier = Modifier.size(48.dp),
@@ -439,7 +454,7 @@ fun VideoPlayer(
                             IconButton(
                                 onClick = {
                                     runCatching {
-                                        (ctx as? Activity)?.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+                                        ctx.findActivity()?.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
                                     }.onFailure { err ->
                                         LocalDiagnostics.recordEvent(ctx, "FG-VID-PIP", "video_player", err.javaClass.simpleName)
                                     }
@@ -664,7 +679,14 @@ fun TrimPanel(
     var muteAudio by remember { mutableStateOf(false) }
     val safeDur = durationMs.coerceAtLeast(1000L)
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Column(Modifier.navigationBarsPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(stringResource(R.string.video_trim_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             RangeSlider(value = range, onValueChange = { range = it }, enabled = !busy)
             Text(
@@ -678,7 +700,7 @@ fun TrimPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(speeds) { sp ->
+                items(speeds, key = { it }) { sp ->
                     FarFilterPill(
                         label = "${sp}×",
                         selected = abs(speed - sp) < 0.05f,

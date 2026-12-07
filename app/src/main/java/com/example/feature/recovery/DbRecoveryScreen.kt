@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.DbRecoveryPhase
@@ -282,7 +283,10 @@ fun DbRecoverySummaryCard(
                 Text(
                     stringResource(
                         if (showDetails) R.string.db_recovery_hide_details else R.string.db_recovery_view_details
-                    )
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Button(
@@ -292,7 +296,12 @@ fun DbRecoverySummaryCard(
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("db_recovery_continue"),
             ) {
-                Text(stringResource(R.string.db_recovery_continue))
+                Text(
+                    stringResource(R.string.db_recovery_continue),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

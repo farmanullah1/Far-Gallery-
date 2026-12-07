@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
+import com.example.core.common.openOutputStreamResilient
 import com.example.core.database.FarDatabase
 import com.example.core.database.OperationItemEntity
 import com.example.core.database.OperationRecord
@@ -197,7 +198,7 @@ object MediaBackup {
             val md = MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(64 * 1024)
             resolver.openInputStream(row.uri)?.use { input ->
-                resolver.openOutputStream(destUri, "wt")?.use { out ->
+                resolver.openOutputStreamResilient(destUri)?.use { out ->
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break

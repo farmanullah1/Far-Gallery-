@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -234,6 +236,7 @@ fun FarFilterDrawer(
 /**
  * Compact glass recovery strip for non-blocking warnings/errors (limited access, muted mic, interrupted jobs).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecoveryBanner(
     glass: FarGlassState,
@@ -249,62 +252,73 @@ fun RecoveryBanner(
 ) {
     val semantic = LocalSemanticColors.current
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-        Row(
+        Column(
             modifier
                 .fillMaxWidth()
                 .glass(glass, RoundedCornerShape(18.dp), GlassKind.Chip)
                 .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(18.dp))
-                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Box(
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(semantic.warningContainer),
-                contentAlignment = Alignment.Center,
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(icon, null, Modifier.size(18.dp), tint = semantic.warning)
-            }
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    body,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (secondaryActionLabel != null && onSecondaryAction != null) {
-                TextButton(
-                    onClick = onSecondaryAction,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(semantic.warningContainer),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(secondaryActionLabel, maxLines = 1)
+                    Icon(icon, null, Modifier.size(18.dp), tint = semantic.warning)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        body,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (onDismiss != null) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Filled.Close,
+                            stringResource(R.string.action_dismiss),
+                            Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            TextButton(
-                onClick = onAction,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(actionLabel, maxLines = 1)
-            }
-            if (onDismiss != null) {
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        Icons.Filled.Close,
-                        stringResource(R.string.action_dismiss),
-                        Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (secondaryActionLabel != null && onSecondaryAction != null) {
+                    TextButton(
+                        onClick = onSecondaryAction,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(secondaryActionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                TextButton(
+                    onClick = onAction,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -108,6 +108,10 @@ class CameraActivity : AppCompatActivity() {
                     Box(Modifier.fillMaxSize().background(Color.Black))
                 } else {
                     Box(Modifier.fillMaxSize()) {
+                        DisposableEffect(vm) {
+                            vm.onHostEnter()
+                            onDispose { vm.onTabHidden() }
+                        }
                         CameraHost(
                             vm = vm,
                             onClose = {
@@ -207,7 +211,10 @@ fun CameraHost(
         val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         vm.permission(has)
         vm.micPermission(hasMic)
-        if (!has) launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        if (!has) {
+            com.example.core.common.AppLockStateHolder.suppressNextBackgroundLock()
+            launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
     }
 
     val owner = LocalLifecycleOwner.current
@@ -298,7 +305,10 @@ fun CameraHost(
         onRetakeScanPage = vm::retakeScanPage,
         onClearScanPages = vm::clearScanPages,
         onClose = onClose,
-        onRequestPermission = { launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) },
+        onRequestPermission = {
+            com.example.core.common.AppLockStateHolder.suppressNextBackgroundLock()
+            launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        },
         onPreviewBound = vm::onPreviewBound,
         lastThumbnail = { uri -> AsyncImage(uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) },
     )

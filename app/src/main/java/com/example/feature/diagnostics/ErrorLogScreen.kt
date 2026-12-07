@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -115,7 +116,8 @@ fun ErrorLogScreen(
         modifier
             .fillMaxSize()
             .editorialBackdrop()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FarTopBar(
@@ -240,7 +242,7 @@ fun ErrorLogScreen(
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item {
+            item(key = "fatal_all") {
                 FarFilterPill(
                     label = stringResource(R.string.error_log_filter_all),
                     selected = filter.fatalFilter == ErrorFatalFilter.All && filter.status == null,
@@ -248,7 +250,7 @@ fun ErrorLogScreen(
                     modifier = Modifier.testTag("error_log_filter_all"),
                 )
             }
-            item {
+            item(key = "fatal_crashes") {
                 FarFilterPill(
                     label = stringResource(R.string.error_log_filter_crashes),
                     selected = filter.fatalFilter == ErrorFatalFilter.CrashesOnly,
@@ -260,7 +262,7 @@ fun ErrorLogScreen(
                     modifier = Modifier.testTag("error_log_filter_crashes"),
                 )
             }
-            item {
+            item(key = "fatal_non_fatal") {
                 FarFilterPill(
                     label = stringResource(R.string.error_log_filter_non_fatal),
                     selected = filter.fatalFilter == ErrorFatalFilter.NonFatalOnly,
@@ -272,7 +274,7 @@ fun ErrorLogScreen(
                     modifier = Modifier.testTag("error_log_filter_non_fatal"),
                 )
             }
-            items(ErrorStatus.entries) { status ->
+            items(ErrorStatus.entries, key = { it.name }) { status ->
                 FarFilterPill(
                     label = stringResource(status.labelRes()),
                     selected = filter.status == status,
@@ -290,7 +292,7 @@ fun ErrorLogScreen(
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(ErrorSeverity.entries) { sev ->
+            items(ErrorSeverity.entries, key = { it.name }) { sev ->
                 FarFilterPill(
                     label = stringResource(sev.labelRes()),
                     selected = filter.severity == sev,
@@ -298,7 +300,7 @@ fun ErrorLogScreen(
                     modifier = Modifier.testTag("error_log_filter_severity_${sev.name}"),
                 )
             }
-            items(ErrorCause.entries) { cause ->
+            items(ErrorCause.entries, key = { it.name }) { cause ->
                 FarFilterPill(
                     label = stringResource(cause.labelRes()),
                     selected = filter.cause == cause,
@@ -352,6 +354,8 @@ fun ErrorLogScreen(
         val copiedMsg = stringResource(R.string.error_log_copied_toast)
         ModalBottomSheet(
             onDismissRequest = { selectedEntryId = null },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag("error_log_detail_sheet"),
         ) {
             ErrorLogDetailSheetContent(
@@ -385,7 +389,12 @@ fun ErrorLogScreen(
             modifier = Modifier.testTag("error_log_export_dialog"),
             title = { Text(stringResource(R.string.error_log_export_dialog_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
                         stringResource(R.string.error_log_export_dialog_body, exportTargets.size),
                         style = MaterialTheme.typography.bodyMedium,
@@ -447,7 +456,28 @@ fun ErrorLogScreen(
             onDismissRequest = { showClearDialog = false },
             modifier = Modifier.testTag("error_log_clear_dialog"),
             title = { Text(stringResource(R.string.error_log_clear_dialog_title)) },
-            text = { Text(stringResource(R.string.error_log_clear_dialog_body)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(R.string.error_log_clear_dialog_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (summary.resolvedCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                showClearDialog = false
+                                onClearResolved()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("error_log_confirm_clear_resolved"),
+                        ) {
+                            Text(stringResource(R.string.error_log_clear_resolved), maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -456,24 +486,13 @@ fun ErrorLogScreen(
                         feedbackMessage = clearedMsg
                     },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("error_log_confirm_clear_all"),
-                ) { Text(stringResource(R.string.error_log_clear_all), color = MaterialTheme.colorScheme.error) }
+                ) { Text(stringResource(R.string.error_log_clear_all), color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false) }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (summary.resolvedCount > 0) {
-                        TextButton(
-                            onClick = {
-                                showClearDialog = false
-                                onClearResolved()
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("error_log_confirm_clear_resolved"),
-                        ) { Text(stringResource(R.string.error_log_clear_resolved)) }
-                    }
-                    TextButton(
-                        onClick = { showClearDialog = false },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) { Text(stringResource(R.string.action_cancel)) }
-                }
+                TextButton(
+                    onClick = { showClearDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(stringResource(R.string.action_cancel), maxLines = 1, softWrap = false) }
             },
         )
     }
@@ -587,7 +606,10 @@ private fun ErrorLogDetailSheetContent(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             ErrorStatus.entries.forEach { st ->
                 FarFilterPill(
                     label = stringResource(st.labelRes()),

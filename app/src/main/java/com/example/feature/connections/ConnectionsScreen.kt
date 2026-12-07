@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.database.OperationRecord
@@ -133,7 +134,9 @@ fun ConnectionsSummaryCard(
                 stringResource(R.string.connections_sim_service_title),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Surface(
                 color = badgeColor.copy(alpha = 0.14f),
@@ -143,6 +146,8 @@ fun ConnectionsSummaryCard(
                     simStateLabel(snapshot.state),
                     style = MaterialTheme.typography.labelMedium,
                     color = badgeColor,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                         .testTag("connections_status_badge"),
@@ -280,7 +285,7 @@ fun ConnectionsScreen(
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Box(Modifier.size(8.dp))
-                        Text(stringResource(R.string.connections_refresh))
+                        Text(stringResource(R.string.connections_refresh), maxLines = 1, softWrap = false)
                     }
                 }
             }

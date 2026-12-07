@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,8 +29,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -436,7 +446,8 @@ fun SettingsScreen(
         modifier
             .fillMaxSize()
             .editorialBackdrop()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         FarTopBar(
@@ -532,7 +543,7 @@ fun SettingsScreen(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
                             Text(role.label, color = MaterialTheme.colorScheme.onSurface)
                             Text(role.hint, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -544,25 +555,23 @@ fun SettingsScreen(
                                 DefaultStatus.NoHandler -> stringResource(R.string.settings_default_status_unavailable)
                             },
                             color = if (st == DefaultStatus.Mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                TextButton(
+                SettingsActionRow(
+                    label = stringResource(R.string.settings_open_app_defaults),
+                    icon = Icons.Filled.Tune,
                     onClick = onOpenAppDefaults,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("settings_open_app_defaults"),
-                ) {
-                    Text(stringResource(R.string.settings_open_app_defaults))
-                }
-                TextButton(
+                    modifier = Modifier.testTag("settings_open_app_defaults"),
+                )
+                SettingsActionRow(
+                    label = stringResource(R.string.settings_open_system_defaults),
+                    icon = Icons.Filled.Tune,
                     onClick = onOpenSystemDefaults,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("settings_open_system_defaults"),
-                ) {
-                    Text(stringResource(R.string.settings_open_system_defaults))
-                }
+                    modifier = Modifier.testTag("settings_open_system_defaults"),
+                )
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -591,7 +600,7 @@ fun SettingsScreen(
         item {
             Section(stringResource(R.string.settings_appearance)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(ThemeMode.entries) { _, m ->
+                    itemsIndexed(ThemeMode.entries, key = { _, m -> m.name }) { _, m ->
                         FarFilterPill(
                             label = stringResource(m.labelRes()),
                             selected = s.theme == m,
@@ -641,7 +650,7 @@ fun SettingsScreen(
         item {
             Section(stringResource(R.string.settings_language)) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(AppLanguage.entries) { _, lang ->
+                    itemsIndexed(AppLanguage.entries, key = { _, lang -> lang.name }) { _, lang ->
                         FarFilterPill(
                             label = stringResource(lang.labelRes),
                             selected = s.languageTag == lang.tag,
@@ -665,7 +674,11 @@ fun SettingsScreen(
                 Toggle("Memories (On this day)", s.memoriesEnabled) { v -> onChange { it.copy(memoriesEnabled = v) } }
                 Toggle("Resume videos where you left off", s.resumeVideo) { v -> onChange { it.copy(resumeVideo = v) } }
                 Toggle("Strip GPS & EXIF on shares and edits", s.stripLocationOnShare) { v -> onChange { it.copy(stripLocationOnShare = v) } }
-                TextButton(onManageAccess, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Review photo access") }
+                SettingsActionRow(
+                    label = "Review photo access",
+                    icon = Icons.Filled.PhotoLibrary,
+                    onClick = onManageAccess,
+                )
             }
         }
         }
@@ -748,7 +761,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsIndexed(AppLockTimeout.entries) { _, option ->
+                        itemsIndexed(AppLockTimeout.entries, key = { _, option -> option.seconds }) { _, option ->
                             FarFilterPill(
                                 label = stringResource(option.labelRes),
                                 selected = s.appLockTimeoutSec == option.seconds,
@@ -808,27 +821,42 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onOpenStorage, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Storage breakdown & large files") }
-                TextButton(
+                SettingsActionRow(
+                    label = "Storage breakdown & large files",
+                    icon = Icons.Filled.CleaningServices,
+                    onClick = onOpenStorage,
+                )
+                SettingsActionRow(
+                    label = stringResource(R.string.settings_media_backup_button),
+                    icon = Icons.Filled.Folder,
                     onClick = onBackupMediaToFolder,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_media_backup_button"),
-                ) { Text(stringResource(R.string.settings_media_backup_button)) }
-                TextButton(
+                    modifier = Modifier.testTag("settings_media_backup_button"),
+                )
+                SettingsActionRow(
+                    label = stringResource(R.string.settings_backup_export),
+                    icon = Icons.Filled.Download,
                     onClick = onExportMetadataBackup,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_export_backup"),
-                ) { Text(stringResource(R.string.settings_backup_export)) }
-                TextButton(
+                    modifier = Modifier.testTag("settings_export_backup"),
+                )
+                SettingsActionRow(
+                    label = stringResource(R.string.settings_backup_import),
+                    icon = Icons.Filled.Upload,
                     onClick = onImportMetadataBackup,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_import_backup"),
-                ) { Text(stringResource(R.string.settings_backup_import)) }
-                TextButton(onDeleteOcrIndex, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Delete text index") }
+                    modifier = Modifier.testTag("settings_import_backup"),
+                )
+                SettingsActionRow(
+                    label = "Delete text index",
+                    icon = Icons.Filled.DeleteOutline,
+                    onClick = onDeleteOcrIndex,
+                    destructive = true,
+                )
                 Text(
                     stringResource(R.string.settings_disk_cache_limit),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(com.example.core.common.FarCacheManager.DISK_CACHE_OPTIONS_MB) { _, sizeMb ->
+                    itemsIndexed(com.example.core.common.FarCacheManager.DISK_CACHE_OPTIONS_MB, key = { _, sizeMb -> sizeMb }) { _, sizeMb ->
                         FarFilterPill(
                             label = stringResource(R.string.settings_disk_cache_value, sizeMb),
                             selected = s.diskCacheMb == sizeMb,
@@ -837,7 +865,11 @@ fun SettingsScreen(
                         )
                     }
                 }
-                TextButton(onClearCache, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("Clear thumbnail cache (your photos are not deleted)") }
+                SettingsActionRow(
+                    label = "Clear thumbnail cache (your photos are not deleted)",
+                    icon = Icons.Filled.DeleteOutline,
+                    onClick = onClearCache,
+                )
             }
         }
         }
@@ -897,15 +929,18 @@ fun SettingsScreen(
                                 ) { Text(stringResource(R.string.action_dismiss)) }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             TextButton(
                                 onClick = onOpenOperations,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_view_all_operations"),
-                            ) { Text(stringResource(R.string.operations_view_all, recentOperations.size)) }
+                            ) { Text(stringResource(R.string.operations_view_all, recentOperations.size), maxLines = 1, softWrap = false) }
                             TextButton(
                                 onClick = onClearOperations,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_clear_activity"),
-                            ) { Text(stringResource(R.string.settings_activity_clear)) }
+                            ) { Text(stringResource(R.string.settings_activity_clear), maxLines = 1, softWrap = false) }
                         }
                     }
                 }
@@ -1095,7 +1130,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 80.dp)
+                            .heightIn(min = 80.dp, max = 340.dp)
                             .verticalScroll(rememberScrollState()),
                     )
                 }
@@ -1143,8 +1178,53 @@ private fun Toggle(
     switchModifier: Modifier = Modifier,
     onChange: (Boolean) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!value) }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f).padding(end = 12.dp), color = MaterialTheme.colorScheme.onSurface)
         Switch(value, onChange, modifier = switchModifier)
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    destructive: Boolean = false,
+) {
+    val iconTint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, null, modifier = Modifier.size(20.dp), tint = iconTint)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            Icons.Filled.ChevronRight,
+            null,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

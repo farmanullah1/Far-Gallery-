@@ -1258,12 +1258,17 @@ private class RecoveringOpenHelper(
             val cause = android.database.sqlite.SQLiteDatabaseCorruptException("Invalid or truncated SQLite header")
             LocalDiagnostics.recordEvent(appContext, "FG-DB-REC", "pre_open_header", cause.javaClass.simpleName)
             runCatching { current.close() }
-            pendingHeaderSalvageDump = DbRecoveryEngine.snapshotAndSalvage(
-                ctx = appContext,
-                dbFile = dbFile,
-                currentVersion = FarDatabase.CURRENT_VERSION,
-                cause = cause,
-            )
+            pendingHeaderSalvageDump = runCatching {
+                DbRecoveryEngine.snapshotAndSalvage(
+                    ctx = appContext,
+                    dbFile = dbFile,
+                    currentVersion = FarDatabase.CURRENT_VERSION,
+                    cause = cause,
+                )
+            }.getOrElse {
+                deleteDbAndSidecars(name)
+                SalvageDump(emptyMap(), emptyMap(), false, emptyList(), null, null, null, System.currentTimeMillis())
+            }
             pendingHeaderSalvageCause = cause
             current = recreate()
             return
@@ -1288,6 +1293,7 @@ private class RecoveringOpenHelper(
         }
     }
 
+    @Synchronized
     private fun openSafely(op: (SupportSQLiteOpenHelper) -> SupportSQLiteDatabase): SupportSQLiteDatabase {
         prepareBeforeFirstOpen()
         return try {
@@ -1298,12 +1304,12 @@ private class RecoveringOpenHelper(
                     ?: android.database.sqlite.SQLiteDatabaseCorruptException("Invalid or truncated SQLite header")
                 pendingHeaderSalvageDump = null
                 pendingHeaderSalvageCause = null
-                DbRecoveryEngine.restoreAndWriteReport(appContext, db, dump, cause)
+                runCatching { DbRecoveryEngine.restoreAndWriteReport(appContext, db, dump, cause) }
             }
             val snapDir = pendingMigrationSnapshotDir
             if (snapDir != null && db.version == FarDatabase.CURRENT_VERSION) {
                 pendingMigrationSnapshotDir = null
-                DbSnapshotManager.markMigrationSucceeded(appContext, snapDir, FarDatabase.CURRENT_VERSION)
+                runCatching { DbSnapshotManager.markMigrationSucceeded(appContext, snapDir, FarDatabase.CURRENT_VERSION) }
             }
             db
         } catch (e: DowngradeRefusedException) {
@@ -1333,7 +1339,7 @@ private class RecoveringOpenHelper(
             val snapDir = pendingMigrationSnapshotDir
             if (snapDir != null && db.version == FarDatabase.CURRENT_VERSION) {
                 pendingMigrationSnapshotDir = null
-                DbSnapshotManager.markMigrationSucceeded(appContext, snapDir, FarDatabase.CURRENT_VERSION)
+                runCatching { DbSnapshotManager.markMigrationSucceeded(appContext, snapDir, FarDatabase.CURRENT_VERSION) }
             }
             db
         } catch (e: DowngradeRefusedException) {
@@ -1345,22 +1351,50 @@ private class RecoveringOpenHelper(
             runCatching { current.close() }
             val name = dbName?.takeIf { it.isNotBlank() }
             val dump = if (name != null) {
-                DbRecoveryEngine.snapshotAndSalvage(
-                    ctx = appContext,
-                    dbFile = appContext.getDatabasePath(name),
-                    currentVersion = FarDatabase.CURRENT_VERSION,
-                    cause = cause,
-                )
+                runCatching {
+                    DbRecoveryEngine.snapshotAndSalvage(
+                        ctx = appContext,
+                        dbFile = appContext.getDatabasePath(name),
+                        currentVersion = FarDatabase.CURRENT_VERSION,
+                        cause = cause,
+                    )
+                }.getOrElse {
+                    deleteDbAndSidecars(name)
+                    SalvageDump(emptyMap(), emptyMap(), false, emptyList(), null, null, null, System.currentTimeMillis())
+                }
             } else {
                 SalvageDump(emptyMap(), emptyMap(), false, emptyList(), null, null, null, System.currentTimeMillis())
             }
             current = recreate()
-            val freshDb = op(current)
-            DbRecoveryEngine.restoreAndWriteReport(appContext, freshDb, dump, cause)
+            val freshDb = try {
+                op(current)
+            } catch (e: DowngradeRefusedException) {
+                throw e
+            } catch (e: SnapshotStorageFullException) {
+                throw e
+            } catch (retryErr: Throwable) {
+                LocalDiagnostics.recordEvent(appContext, "FG-DB-REC", "recreate_retry", retryErr.javaClass.simpleName)
+                runCatching { current.close() }
+                if (name != null) deleteDbAndSidecars(name)
+                current = recreate()
+                op(current)
+            }
+            runCatching { DbRecoveryEngine.restoreAndWriteReport(appContext, freshDb, dump, cause) }
             freshDb
         }
     }
 
+    private fun deleteDbAndSidecars(name: String) {
+        val dbFile = appContext.getDatabasePath(name)
+        runCatching {
+            dbFile.delete()
+            File("${dbFile.absolutePath}-wal").delete()
+            File("${dbFile.absolutePath}-shm").delete()
+            File("${dbFile.absolutePath}-journal").delete()
+        }
+    }
+
+    @Synchronized
     override fun close() {
         runCatching { current.close() }
     }

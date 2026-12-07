@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.room.withTransaction
+import com.example.core.common.FarError
 import com.example.core.common.FarResult
 import com.example.core.common.farCatching
 import kotlinx.coroutines.Dispatchers
@@ -536,13 +537,38 @@ object MetadataBackup {
         }
     }
 
+    private const val MAX_IMPORT_BYTES = 32L * 1024L * 1024L
+
     suspend fun importFromUri(ctx: Context, db: FarDatabase, uri: Uri): FarResult<MetadataRestoreSummary> =
         withContext(Dispatchers.IO) {
-            when (val textRes = farCatching {
+            val declaredSize = runCatching {
+                ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+                }
+            }.getOrNull()
+            if (declaredSize != null && declaredSize > MAX_IMPORT_BYTES) {
+                return@withContext FarResult.Err(FarError.InvalidInput("backup exceeds 32 MB limit"))
+            }
+            val textRes = farCatching {
                 val stream = ctx.contentResolver.openInputStream(uri)
                     ?: throw java.io.FileNotFoundException("backup input stream unavailable")
-                stream.use { it.readBytes().toString(Charsets.UTF_8) }
-            }) {
+                stream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_IMPORT_BYTES) {
+                            throw IllegalArgumentException("backup exceeds 32 MB limit")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray().toString(Charsets.UTF_8)
+                }
+            }
+            when (textRes) {
                 is FarResult.Err -> textRes
                 is FarResult.Ok -> importJson(db, textRes.value)
             }

@@ -58,6 +58,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -106,14 +109,21 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     private var recursiveHits: List<SearchHit> = emptyList()
     private var clip: Clip? = null
     private var opJob: Job? = null
+    private var loadJob: Job? = null
     private var transferObserverJob: Job? = null
     private var activeTransferOpId: String? = null
     private var searchJob: Job? = null
     private var pendingRegrantUri: String? = null
     private val exposedTrees = MutableStateFlow<Set<String>>(emptySet())
 
+    private data class GrantWithHealth(
+        val grant: FolderGrant,
+        val available: Boolean,
+        val usedFraction: Float?,
+    )
+
     private data class PlaceSources(
-        val grants: List<FolderGrant>,
+        val grants: List<GrantWithHealth>,
         val favs: List<FileFavorite>,
         val pinned: List<PinnedFolderShortcut>,
         val exposed: Set<String>,
@@ -125,22 +135,17 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         }
         viewModelScope.launch {
             val database = withContext(Dispatchers.IO) { db }
-            combine(database.folders().grants(), database.folders().favoriteFolders(), settings.flow, exposedTrees) { grants, favs, s, exposed ->
-                PlaceSources(grants, favs, s.pinnedFolders, exposed)
-            }
-                .catch { emit(PlaceSources(emptyList(), emptyList(), emptyList(), emptySet())) }
-                .collect { q ->
-                    grantsCache = q.grants
-                    starredList = q.favs
-                    pinnedCache = q.pinned
-                    val grantHealth = withContext(Dispatchers.IO) {
+            val grantHealthFlow = database.folders().grants()
+                .distinctUntilChanged()
+                .mapLatest { grants ->
+                    withContext(Dispatchers.IO) {
                         val persistedSet = runCatching {
                             ctx.contentResolver.persistedUriPermissions
                                 .filter { it.isReadPermission }
                                 .map { it.uri.toString() }
                                 .toSet()
                         }.getOrDefault(emptySet())
-                        q.grants.associate { g ->
+                        grants.map { g ->
                             val uri = safeParseMediaUri(g.treeUri)
                             val ok = uri != null && (g.treeUri in persistedSet) &&
                                 runCatching { DocumentFile.fromTreeUri(ctx, uri)?.exists() == true }.getOrDefault(false)
@@ -152,24 +157,36 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                                     (used / total).coerceIn(0f, 1f)
                                 }.getOrNull()
                             } else null
-                            g.treeUri to (ok to usage)
+                            GrantWithHealth(g, ok, usage)
                         }
                     }
+                }
+            val pinnedFlow = settings.flow
+                .map { it.pinnedFolders }
+                .distinctUntilChanged()
+            combine(grantHealthFlow, database.folders().favoriteFolders().distinctUntilChanged(), pinnedFlow, exposedTrees) { grants, favs, pinned, exposed ->
+                PlaceSources(grants, favs, pinned, exposed)
+            }
+                .catch { emit(PlaceSources(emptyList(), emptyList(), emptyList(), emptySet())) }
+                .collect { q ->
+                    grantsCache = q.grants.map { it.grant }
+                    starredList = q.favs
+                    pinnedCache = q.pinned
                     val places = buildList {
                         if (q.favs.isNotEmpty()) add(Place("starred", "Starred (${q.favs.size})", Icons.Filled.Star))
                         q.pinned.forEach { p -> add(Place("pin_${p.id}", p.label, Icons.Filled.Bookmark)) }
-                        q.grants.forEach {
-                            val (ok, usage) = grantHealth[it.treeUri] ?: (true to null)
+                        q.grants.forEach { item ->
+                            val g = item.grant
                             add(
                                 Place(
-                                    id = it.treeUri,
-                                    label = it.displayName,
+                                    id = g.treeUri,
+                                    label = g.displayName,
                                     icon = Icons.Filled.Folder,
-                                    usedFraction = usage,
-                                    available = ok,
+                                    usedFraction = item.usedFraction,
+                                    available = item.available,
                                     isGrant = true,
-                                    isExposedToPicker = it.treeUri in q.exposed,
-                                    subtitle = if (!ok) ctx.getString(R.string.files_grant_unavailable_hint) else null,
+                                    isExposedToPicker = g.treeUri in q.exposed,
+                                    subtitle = if (!item.available) ctx.getString(R.string.files_grant_unavailable_hint) else null,
                                 )
                             )
                         }
@@ -183,7 +200,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         viewModelScope.launch {
             TransferQueueController.transfersChanged.collect {
                 if (_ui.value.selectedPlaceId == "starred") publishStarred()
-                else if (tree != null) load()
+                else if (tree != null && stack.isNotEmpty()) load()
             }
         }
         viewModelScope.launch {
@@ -361,7 +378,15 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
     }
 
     private fun load() {
-        val t = tree ?: return
+        val t = tree ?: run {
+            _ui.update { it.copy(refreshing = false) }
+            return
+        }
+        val targetDocId = stack.lastOrNull()?.first ?: run {
+            _ui.update { it.copy(refreshing = false) }
+            return
+        }
+        loadJob?.cancel()
         _ui.update {
             it.copy(
                 entries = if (it.refreshing) it.entries else UiState.Loading,
@@ -369,8 +394,9 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
                 isCurrentPinned = isCurrentLocationPinned(),
             )
         }
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { ops.list(t, stack.last().first) }
+        loadJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { ops.list(t, targetDocId) }
+            if (tree != t || stack.lastOrNull()?.first != targetDocId) return@launch
             when (res) {
                 is FarResult.Ok -> {
                     raw = res.value
@@ -823,10 +849,14 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
 
     override fun newFolder() {
         val t = tree ?: return
-        if (stack.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val name = ops.uniqueName(raw.map { it.name }.toSet(), "New folder")
-            when (ops.create(t, stack.last().first, DocumentsContract.Document.MIME_TYPE_DIR, name)) {
+        val parentDocId = stack.lastOrNull()?.first ?: return
+        val existingNames = raw.map { it.name }.toSet()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val name = ops.uniqueName(existingNames, "New folder")
+                ops.create(t, parentDocId, DocumentsContract.Document.MIME_TYPE_DIR, name)
+            }
+            when (res) {
                 is FarResult.Ok -> load()
                 is FarResult.Err -> _events.tryEmit(FilesEvent.Message("Couldn't create the folder here. This location may be read-only."))
             }
@@ -907,10 +937,10 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
             _events.tryEmit(FilesEvent.Message("An item named “$newName” already exists."))
             return
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            when (val res = ops.rename(t, e.id, newName)) {
+        viewModelScope.launch {
+            when (val res = withContext(Dispatchers.IO) { ops.rename(t, e.id, newName) }) {
                 is FarResult.Ok -> {
-                    MediaScanner.notifyMediaChanged()
+                    withContext(Dispatchers.IO) { MediaScanner.notifyMediaChanged() }
                     load()
                 }
                 is FarResult.Err -> {
@@ -1086,18 +1116,28 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         TransferQueueController.setPaused(false)
         opJob?.cancel()
         _operation.value = null
-        load()
+        if (_ui.value.selectedPlaceId == "starred") publishStarred()
+        else if (tree != null && stack.isNotEmpty()) load()
     }
 
     private fun runOp(title: String, total: Int, block: suspend (step: (Int, String) -> Unit) -> Unit) {
-        opJob = viewModelScope.launch(Dispatchers.IO) {
+        opJob?.cancel()
+        lateinit var launched: Job
+        launched = viewModelScope.launch {
             _operation.value = OperationUi(title, null, 0, total)
             try {
-                block { i, n -> _operation.value = OperationUi(title, n, i, total) }
+                withContext(Dispatchers.IO) {
+                    block { i, n -> _operation.value = OperationUi(title, n, i, total) }
+                }
             } finally {
-                _operation.value = null
-                load()
+                if (opJob === launched) {
+                    opJob = null
+                    _operation.value = null
+                    if (_ui.value.selectedPlaceId == "starred") publishStarred()
+                    else if (tree != null && stack.isNotEmpty()) load()
+                }
             }
         }
+        opJob = launched
     }
 }

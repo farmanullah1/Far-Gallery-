@@ -541,6 +541,7 @@ class GalleryViewModel(
     fun toggleSelect(id: Long) { selectionStore.toggleAsync(id) }
     fun setSelected(ids: Set<Long>) { selectionStore.setAllAsync(ids) }
     fun clearSelection() { selectionStore.clearAsync() }
+    suspend fun snapshotSelectedIds(): List<Long> = selectionStore.snapshotAll()
 
     override fun onCleared() {
         super.onCleared()

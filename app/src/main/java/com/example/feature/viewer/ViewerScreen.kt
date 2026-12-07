@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -188,7 +189,7 @@ fun ViewerScreen(
     var histogramLoading by remember { mutableStateOf(false) }
 
     val currentItem = items.getOrNull(pager.currentPage)
-    LaunchedEffect(currentItem?.id) {
+    LaunchedEffect(currentItem?.id, currentItem?.uri) {
         currentItem?.let { onPageChanged?.invoke(it) }
     }
     LaunchedEffect(currentItem?.uri, showExifPill) {
@@ -232,7 +233,7 @@ fun ViewerScreen(
             state = pager,
             userScrollEnabled = !zoomed,
             beyondViewportPageCount = 1,
-            key = { idx -> items.getOrNull(idx)?.id ?: "missing_$idx" },
+            key = { idx -> items.getOrNull(idx)?.let { "${it.id}_${it.uri}_$idx" } ?: "missing_$idx" },
             modifier = Modifier
                 .fillMaxSize()
                 .glassSource(glass),
@@ -370,7 +371,13 @@ fun ViewerScreen(
                                 .testTag("viewer_exif_pill"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(exifText, color = Color.White, style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont))
+                            Text(
+                                exifText,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
 
@@ -390,6 +397,8 @@ fun ViewerScreen(
                                     Text(
                                         label,
                                         color = if (slideshowIntervalMs == ms) MaterialTheme.colorScheme.primary else Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                 }
                             }
@@ -426,7 +435,7 @@ fun ViewerScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            itemsIndexed(items, key = { idx, it -> "${it.id}_$idx" }) { idx, thumb ->
+                            itemsIndexed(items, key = { idx, it -> "${it.id}_${it.uri}_$idx" }) { idx, thumb ->
                                 val active = idx == pager.currentPage
                                 Box(
                                     Modifier
@@ -542,6 +551,10 @@ fun ZoomableImage(
     var size by remember { mutableStateOf(IntSize.Zero) }
     var failed by remember(uri, retryNonce) { mutableStateOf(false) }
     val slop = LocalViewConfiguration.current.touchSlop
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnZoomed by rememberUpdatedState(onZoomed)
+    val currentOnDismissProgress by rememberUpdatedState(onDismissProgress)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
 
     fun clampOffset(o: Offset, s: Float): Offset {
         val maxX = (size.width * (s - 1f)) / 2f
@@ -555,7 +568,7 @@ fun ZoomableImage(
             .onSizeChanged { size = it }
             .pointerInput(uri) {
                 detectTapGestures(
-                    onTap = { onTap() },
+                    onTap = { currentOnTap() },
                     onDoubleTap = {
                         if (scale > 1f) {
                             scale = 1f
@@ -563,7 +576,7 @@ fun ZoomableImage(
                         } else {
                             scale = 2.5f
                         }
-                        onZoomed(scale > 1f)
+                        currentOnZoomed(scale > 1f)
                     },
                 )
             }
@@ -578,7 +591,7 @@ fun ZoomableImage(
                         if (multi || scale > 1f) {
                             scale = (scale * event.calculateZoom()).coerceIn(1f, 6f)
                             offset = clampOffset(offset + event.calculatePan(), scale)
-                            onZoomed(scale > 1f)
+                            currentOnZoomed(scale > 1f)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         } else {
                             val pan = event.calculatePan()
@@ -586,18 +599,18 @@ fun ZoomableImage(
                             totalDy += pan.y
                             if (totalDy > slop && abs(totalDy) > abs(totalDx) * 1.5f) {
                                 dragY = totalDy
-                                onDismissProgress((dragY / (size.height.coerceAtLeast(1) * 0.4f)).coerceIn(0f, 1f))
+                                currentOnDismissProgress((dragY / (size.height.coerceAtLeast(1) * 0.4f)).coerceIn(0f, 1f))
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         }
                     } while (event.changes.any { it.pressed })
-                    if (dragY > size.height * 0.18f) onDismiss()
+                    if (dragY > size.height * 0.18f) currentOnDismiss()
                     dragY = 0f
-                    onDismissProgress(0f)
+                    currentOnDismissProgress(0f)
                     if (scale < 1.02f) {
                         scale = 1f
                         offset = Offset.Zero
-                        onZoomed(false)
+                        currentOnZoomed(false)
                     }
                 }
             },

@@ -94,7 +94,10 @@ object AppLockStateHolder {
     private var unlockedAtElapsedMs: Long? = null
     private var backgroundedAtElapsedMs: Long? = null
     private var suppressNextBackground: Boolean = false
+    @Volatile
+    private var authenticating: Boolean = false
 
+    @Synchronized
     fun syncSettingsLoaded(enabled: Boolean) {
         if (!enabled) {
             onSettingDisabled()
@@ -107,10 +110,25 @@ object AppLockStateHolder {
      * Suppresses locking on the immediate next return from an in-app system picker or
      * permission sheet so picking a folder or granting media permissions doesn't re-prompt mid-flow.
      */
+    @Synchronized
     fun suppressNextBackgroundLock() {
         suppressNextBackground = true
     }
 
+    /**
+     * Marks an active system BiometricPrompt / ConfirmDeviceCredentialActivity session so
+     * OS credential confirmation UI transitioning our Activity through onStop/onStart does
+     * not overwrite background timestamps or re-lock immediately when unlocked with 0s timeout.
+     */
+    @Synchronized
+    fun setAuthenticating(active: Boolean) {
+        authenticating = active
+        if (active) {
+            backgroundedAtElapsedMs = null
+        }
+    }
+
+    @Synchronized
     fun onForegroundEntered(
         enabled: Boolean,
         timeoutSec: Int,
@@ -118,10 +136,15 @@ object AppLockStateHolder {
     ) {
         if (!enabled) {
             suppressNextBackground = false
+            authenticating = false
             backgroundedAtElapsedMs = null
             _locked.value = false
             _authMessage.value = null
             _noCredential.value = false
+            return
+        }
+        if (authenticating) {
+            backgroundedAtElapsedMs = null
             return
         }
         if (suppressNextBackground) {
@@ -146,52 +169,63 @@ object AppLockStateHolder {
         }
     }
 
+    @Synchronized
     fun onBackgroundEntered(
         isChangingConfigurations: Boolean,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
     ) {
         if (isChangingConfigurations) return
-        if (!suppressNextBackground) {
+        if (!suppressNextBackground && !authenticating) {
             backgroundedAtElapsedMs = nowElapsedMs
         }
     }
 
+    @Synchronized
     fun onUnlocked(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
         unlockedAtElapsedMs = nowElapsedMs
         backgroundedAtElapsedMs = null
         suppressNextBackground = false
+        authenticating = false
         _locked.value = false
         _authMessage.value = null
         _noCredential.value = false
     }
 
+    @Synchronized
     fun onSettingEnabled(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
         onUnlocked(nowElapsedMs)
     }
 
+    @Synchronized
     fun onSettingDisabled() {
         unlockedAtElapsedMs = null
         backgroundedAtElapsedMs = null
         suppressNextBackground = false
+        authenticating = false
         _locked.value = false
         _authMessage.value = null
         _noCredential.value = false
     }
 
+    @Synchronized
     fun setAuthFailure(message: String?, noDeviceCredential: Boolean = false) {
         _authMessage.value = message
         _noCredential.value = noDeviceCredential
     }
 
+    @Synchronized
     fun lockNow() {
         unlockedAtElapsedMs = null
+        authenticating = false
         _locked.value = true
     }
 
+    @Synchronized
     fun resetForTests() {
         unlockedAtElapsedMs = null
         backgroundedAtElapsedMs = null
         suppressNextBackground = false
+        authenticating = false
         _locked.value = false
         _authMessage.value = null
         _noCredential.value = false
@@ -242,16 +276,19 @@ object AppLockAuthenticator {
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
         runCatching {
+            AppLockStateHolder.setAuthenticating(true)
             val executor = ContextCompat.getMainExecutor(activity)
             val prompt = BiometricPrompt(
                 activity,
                 executor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        AppLockStateHolder.setAuthenticating(false)
                         onSuccess()
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        AppLockStateHolder.setAuthenticating(false)
                         val noCred = errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
                             errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS
                         val msg = when {
@@ -269,6 +306,7 @@ object AppLockAuthenticator {
             )
             prompt.authenticate(info)
         }.onFailure { err ->
+            AppLockStateHolder.setAuthenticating(false)
             LocalDiagnostics.recordEvent(activity, "FG-LOCK-AUTH", "biometric_prompt", err.javaClass.simpleName)
             onError(
                 BiometricPrompt.ERROR_HW_UNAVAILABLE,
@@ -323,7 +361,7 @@ fun AppLockGateOverlay(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnUnlockRequested by rememberUpdatedState(onUnlockRequested)
-    var autoPromptedForSession by rememberSaveable { mutableStateOf(false) }
+    var autoPromptedForSession by rememberSaveable(locked) { mutableStateOf(false) }
     LaunchedEffect(enabled, locked, lifecycleOwner) {
         if (!enabled || !locked) {
             autoPromptedForSession = false

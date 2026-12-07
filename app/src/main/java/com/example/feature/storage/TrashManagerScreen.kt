@@ -56,6 +56,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
@@ -115,7 +116,11 @@ fun TrashManagerScreen(
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("trash_select_all"),
                     ) {
-                        Text(stringResource(R.string.batch_all))
+                        Text(
+                            stringResource(
+                                if (selection.size == rows.size) R.string.trash_deselect_all else R.string.batch_all
+                            )
+                        )
                     }
                 }
             },
@@ -134,6 +139,7 @@ fun TrashManagerScreen(
                 val targetRows = selectedRows.ifEmpty { rows }
                 OutlinedButton(
                     onClick = { onRestore(targetRows.map { it.uri }) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("trash_restore_button"),
                 ) {
                     Icon(Icons.Filled.RestoreFromTrash, null, Modifier.size(16.dp))
@@ -141,15 +147,24 @@ fun TrashManagerScreen(
                         if (selectedRows.isNotEmpty()) " ${stringResource(R.string.trash_restore_selected, selectedRows.size)}"
                         else " ${stringResource(R.string.trash_restore_all)}",
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Button(
                     onClick = { confirmEmpty = targetRows },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("trash_empty_button"),
                 ) {
                     Icon(Icons.Filled.DeleteForever, null, Modifier.size(16.dp))
-                    Text(" ${stringResource(R.string.trash_empty_all)}", maxLines = 1)
+                    Text(
+                        if (selectedRows.isNotEmpty()) " ${stringResource(R.string.trash_delete_selected, selectedRows.size)}"
+                        else " ${stringResource(R.string.trash_empty_all)}",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -168,7 +183,7 @@ fun TrashManagerScreen(
                 contentPadding = PaddingValues(FarSpacing.screenPadding),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 720.dp).weight(1f).fillMaxWidth(),
             ) {
                 items(rows, key = { it.id }) { row ->
                     val isSel = row.id in selection
@@ -197,15 +212,21 @@ fun TrashManagerScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (row.isVideo) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                null,
+                            Box(
                                 Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(6.dp)
-                                    .size(18.dp),
-                                tint = Color.White,
-                            )
+                                    .size(22.dp)
+                                    .background(Color.Black.copy(alpha = 0.52f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    null,
+                                    Modifier.size(14.dp),
+                                    tint = Color.White,
+                                )
+                            }
                         }
                         Text(
                             Formatter.formatShortFileSize(ctx, row.sizeBytes),

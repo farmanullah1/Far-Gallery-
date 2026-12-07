@@ -488,6 +488,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
         }
 
         val selection by gvm.selection.collectAsState()
+        val selectionCount by gvm.selectionCount.collectAsState()
 
         val zoom by gvm.zoom.collectAsState()
 
@@ -1391,14 +1392,16 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
 
 
-        fun resolveSelectedMediaUris(fallbackUriStrings: List<String> = emptyList()): List<Uri> {
-            val fromRows = selection.mapNotNull { rowById[it]?.uri }
+        suspend fun resolveAllSelectedMediaUris(fallbackUriStrings: List<String> = emptyList()): List<Uri> {
+            val allIds = withContext(Dispatchers.IO) { gvm.snapshotSelectedIds() }
+            val fromIds = allIds.mapNotNull { rowById[it]?.uri }
             val fromFallback = fallbackUriStrings.mapNotNull { safeParseMediaUri(it) }
+            val idSet = allIds.toHashSet()
             val fromSnapshot = items.itemSnapshotList.items
                 .filterIsInstance<GalleryItem.Media>()
-                .filter { it.id in selection }
+                .filter { it.id in idSet }
                 .mapNotNull { safeParseMediaUri(it.uri) }
-            return (fromRows + fromSnapshot + fromFallback).distinct()
+            return (fromIds + fromSnapshot + fromFallback).distinct()
         }
 
         val opsNeedingAttention = remember(interruptedOps, recentOps) {
@@ -1629,6 +1632,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                         onZoomChange = { gvm.zoom.value = it },
 
                                                         selection = selection,
+                                                        selectedCountOverride = selectionCount,
 
                                                         onOpen = { m ->
 
@@ -1750,7 +1754,9 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                                         onClearSelection = { gvm.clearSelection() },
 
                                                         onHideInVault = { uriStrings ->
-                                                            requestHideInVault(resolveSelectedMediaUris(uriStrings))
+                                                            scope.launch {
+                                                                requestHideInVault(resolveAllSelectedMediaUris(uriStrings))
+                                                            }
                                                         },
 
                                                         onToggleGroupSelect = { groupIds ->
@@ -2256,7 +2262,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                             Text(
 
-                                                "${selection.size}",
+                                                "$selectionCount",
 
                                                 style = MaterialTheme.typography.titleMedium,
 
@@ -2272,21 +2278,16 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 onClick = {
 
-                                                    val uris = items.itemSnapshotList.items
-
-                                                        .filterIsInstance<GalleryItem.Media>()
-
-                                                        .filter { it.id in selection }
-
-                                                        .mapNotNull { safeParseMediaUri(it.uri) }
-
-                                                    IntentResults.pick(activity, uris.take(pick.maxItems))
+                                                    scope.launch {
+                                                        val uris = resolveAllSelectedMediaUris()
+                                                        IntentResults.pick(activity, uris.take(pick.maxItems))
+                                                    }
 
                                                 },
 
                                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
 
-                                            ) { Text("Return ${selection.size}") }
+                                            ) { Text("Return $selectionCount") }
 
                                         } else {
 
@@ -2316,9 +2317,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 onClick = {
 
-                                                    gvm.setFavorites(selection, !allFav)
-
-                                                    toast = if (!allFav) "Added ${selection.size} to Favorites" else "Removed from Favorites"
+                                                    scope.launch {
+                                                        val allIds = withContext(Dispatchers.IO) { gvm.snapshotSelectedIds() }
+                                                        gvm.setFavorites(allIds, !allFav)
+                                                        toast = if (!allFav) "Added ${allIds.size} to Favorites" else "Removed from Favorites"
+                                                    }
 
                                                 },
 
@@ -2328,7 +2331,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                             TextButton(
 
-                                                onClick = { albumPickerTargets = selection.toList() },
+                                                onClick = {
+                                                    scope.launch {
+                                                        albumPickerTargets = withContext(Dispatchers.IO) { gvm.snapshotSelectedIds() }
+                                                    }
+                                                },
 
                                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
 
@@ -2338,7 +2345,7 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                             }
 
-                                            if (selection.size == 2) {
+                                            if (selectionCount == 2) {
 
                                                 val pair = selection.toList()
 
@@ -2382,7 +2389,16 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 TextButton(
 
-                                                    onClick = { batchResizeTargets = selectedRows },
+                                                    onClick = {
+                                                        if (selectionCount > selection.size) {
+                                                            scope.launch {
+                                                                val allIds = withContext(Dispatchers.IO) { gvm.snapshotSelectedIds() }
+                                                                batchResizeTargets = allIds.mapNotNull { rowById[it] }
+                                                            }
+                                                        } else {
+                                                            batchResizeTargets = selectedRows
+                                                        }
+                                                    },
 
                                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("batch_resize_button"),
 
@@ -2394,7 +2410,16 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 TextButton(
 
-                                                    onClick = { batchRenameTargets = selectedRows },
+                                                    onClick = {
+                                                        if (selectionCount > selection.size) {
+                                                            scope.launch {
+                                                                val allIds = withContext(Dispatchers.IO) { gvm.snapshotSelectedIds() }
+                                                                batchRenameTargets = allIds.mapNotNull { rowById[it] }
+                                                            }
+                                                        } else {
+                                                            batchRenameTargets = selectedRows
+                                                        }
+                                                    },
 
                                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("batch_rename_button"),
 
@@ -2406,18 +2431,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 onClick = {
 
-                                                    val rawUris = items.itemSnapshotList.items
-
-                                                        .filterIsInstance<GalleryItem.Media>()
-
-                                                        .filter { it.id in selection }
-
-                                                        .mapNotNull { safeParseMediaUri(it.uri) }
-
-                                                    if (rawUris.isNotEmpty()) {
-
-                                                        quickShareTargets = rawUris
-
+                                                    scope.launch {
+                                                        val rawUris = resolveAllSelectedMediaUris()
+                                                        if (rawUris.isNotEmpty()) {
+                                                            quickShareTargets = rawUris
+                                                        }
                                                     }
 
                                                 },
@@ -2427,7 +2445,11 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
                                             ) { Text(stringResource(R.string.action_share)) }
 
                                             TextButton(
-                                                onClick = { requestHideInVault(resolveSelectedMediaUris()) },
+                                                onClick = {
+                                                    scope.launch {
+                                                        requestHideInVault(resolveAllSelectedMediaUris())
+                                                    }
+                                                },
                                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("batch_hide_in_vault_button"),
                                             ) { Text(stringResource(R.string.action_hide_in_vault)) }
 
@@ -2435,7 +2457,9 @@ fun FarApp(vm: AppViewModel, activity: Activity, startOnFiles: Boolean) {
 
                                                 onClick = {
 
-                                                    trash(resolveSelectedMediaUris())
+                                                    scope.launch {
+                                                        trash(resolveAllSelectedMediaUris())
+                                                    }
 
                                                 },
 

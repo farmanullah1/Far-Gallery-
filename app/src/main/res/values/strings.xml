@@ -156,13 +156,19 @@
     <string name="batch_quality">Quality %1$d%%</string>
     <string name="batch_strip_exif">Strip GPS &amp; EXIF metadata</string>
     <string name="trash_title">Recently Deleted</string>
+    <string name="trash_deselect_all">Clear</string>
     <string name="trash_restore_selected">Restore (%1$d)</string>
     <string name="trash_restore_all">Restore all</string>
+    <string name="trash_delete_selected">Delete (%1$d)</string>
     <string name="trash_empty_all">Empty trash</string>
     <string name="trash_empty_confirm_title">Permanently delete %1$d item(s)?</string>
     <string name="trash_empty_confirm_body">Android will ask for confirmation. Permanently deleted items cannot be recovered.</string>
     <string name="trash_empty_title">Trash is empty</string>
     <string name="trash_empty_body">Deleted photos and videos appear here before permanent removal.</string>
+    <plurals name="item_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
 
     <!-- Diagnostics, Tile & Home Widget -->
     <string name="diagnostics_copy_report">Copy diagnostics report</string>

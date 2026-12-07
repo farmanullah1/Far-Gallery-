@@ -17,6 +17,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import com.example.core.common.FarImageSampling
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,10 +25,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
@@ -38,6 +42,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,13 +57,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,11 +84,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.FarMotion
 import com.example.R
 import com.example.core.common.FarResult
 import com.example.core.common.farCatching
@@ -95,6 +107,7 @@ import com.example.ui.glass.GlassKind
 import com.example.ui.glass.glass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalHapticsEnabled
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
 import com.example.ui.glass.FarGlassState
@@ -676,6 +689,7 @@ enum class EditTab(val labelRes: Int) {
     Rotate(R.string.editor_tab_rotate),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(
     source: Bitmap?,
@@ -702,12 +716,18 @@ fun EditorScreen(
     var showHistogram by remember { mutableStateOf(false) }
     var histogram by remember { mutableStateOf<HistogramData?>(null) }
     var presetThumbs by remember(source) { mutableStateOf<Map<FilterPreset, ImageBitmap>>(emptyMap()) }
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    var bottomSheetHeightPx by remember { mutableIntStateOf(0) }
     val haptic = LocalHapticFeedback.current
     val hapticsOn = LocalHapticsEnabled.current
+    val reduced = LocalReducedMotion.current
+    val density = LocalDensity.current
     val baseline = remember(initialState) { initialState ?: EditState() }
     val s = history.current
+    var previewAdjust by remember(s) { mutableStateOf<EditState?>(null) }
+    val effectiveState = previewAdjust ?: s
     val dirty = s != baseline
-    val hasEdits = s != EditState()
+    val hasEdits = effectiveState != EditState()
 
     LaunchedEffect(source) {
         if (source != null) {
@@ -719,10 +739,10 @@ fun EditorScreen(
         }
     }
 
-    LaunchedEffect(source, s, comparing, showHistogram) {
+    LaunchedEffect(source, effectiveState, comparing, showHistogram) {
         if (showHistogram && source != null) {
             delay(100)
-            val activeMatrix = if (comparing) EditState().matrixValues() else s.matrixValues()
+            val activeMatrix = if (comparing) EditState().matrixValues() else effectiveState.matrixValues()
             histogram = HistogramEngine.computeAsync(source, activeMatrix)
         } else {
             histogram = null
@@ -733,6 +753,17 @@ fun EditorScreen(
         if (dirty && !saving) confirmDiscard = true else onCancel()
     }
     BackHandler(onBack = requestExit)
+
+    val previewTopPad by animateDpAsState(
+        if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 96.dp,
+        FarMotion.spatial(reduced),
+        label = "editorTopPad",
+    )
+    val previewBottomPad by animateDpAsState(
+        if (bottomSheetHeightPx > 0) with(density) { bottomSheetHeightPx.toDp() } else 286.dp,
+        FarMotion.spatial(reduced),
+        label = "editorBottomPad",
+    )
 
     BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
         val sheetMaxHeight = (maxHeight * 0.58f).coerceAtLeast(220.dp)
@@ -751,9 +782,17 @@ fun EditorScreen(
                 Modifier.align(Alignment.Center),
             )
             source != null -> {
-                val active = if (comparing) EditState() else s
+                val active = if (comparing) EditState() else effectiveState
                 val applyCropNow = tab != EditTab.Crop && !comparing
                 var renderedGeometry by remember(source) { mutableStateOf(source) }
+                DisposableEffect(source) {
+                    onDispose {
+                        val current = renderedGeometry
+                        if (current !== source && !current.isRecycled) {
+                            current.recycle()
+                        }
+                    }
+                }
                 LaunchedEffect(
                     source,
                     active.rotationQuarter,
@@ -766,6 +805,7 @@ fun EditorScreen(
                     active.cropBottom,
                     applyCropNow,
                 ) {
+                    val prev = renderedGeometry
                     val next = withContext(Dispatchers.Default) {
                         runCatching {
                             if (source.isRecycled) source
@@ -774,6 +814,14 @@ fun EditorScreen(
                     }
                     if (isActive && !next.isRecycled) {
                         renderedGeometry = next
+                        if (prev !== source && prev !== next && !prev.isRecycled) {
+                            withFrameNanos { }
+                            if (!prev.isRecycled && renderedGeometry !== prev) {
+                                prev.recycle()
+                            }
+                        }
+                    } else if (next !== source && next !== prev && !next.isRecycled) {
+                        next.recycle()
                     }
                 }
                 val displayBitmap = renderedGeometry.takeUnless { it.isRecycled } ?: source
@@ -782,7 +830,7 @@ fun EditorScreen(
                 BoxWithConstraints(
                     Modifier
                         .fillMaxSize()
-                        .padding(top = 96.dp, bottom = 286.dp)
+                        .padding(top = previewTopPad, bottom = previewBottomPad)
                         .pointerInput(tab) {
                             detectTapGestures(
                                 onPress = {
@@ -868,6 +916,7 @@ fun EditorScreen(
         Column(
             Modifier
                 .fillMaxWidth()
+                .onSizeChanged { topBarHeightPx = it.height }
                 .statusBarsPadding()
                 .padding(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -885,27 +934,45 @@ fun EditorScreen(
                 TextButton(
                     onClick = requestExit,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_cancel_button"),
-                ) { Text(stringResource(R.string.action_cancel), color = Color.White) }
-                Row {
+                ) { Text(stringResource(R.string.action_cancel), color = Color.White, maxLines = 1, softWrap = false) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
-                        onClick = history::undo,
+                        onClick = { previewAdjust = null; history.undo() },
                         enabled = history.canUndo,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) { Text(stringResource(R.string.editor_undo), color = Color.White) }
+                    ) {
+                        Text(
+                            stringResource(R.string.editor_undo),
+                            color = Color.White.copy(alpha = if (history.canUndo) 1f else 0.38f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                     TextButton(
-                        onClick = history::redo,
+                        onClick = { previewAdjust = null; history.redo() },
                         enabled = history.canRedo,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) { Text(stringResource(R.string.editor_redo), color = Color.White) }
+                    ) {
+                        Text(
+                            stringResource(R.string.editor_redo),
+                            color = Color.White.copy(alpha = if (history.canRedo) 1f else 0.38f),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
+                val canSave = source != null && !saving
                 TextButton(
                     onClick = { onSave(s, stripExif) },
-                    enabled = source != null && !saving,
+                    enabled = canSave,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_save_button"),
                 ) {
                     Text(
                         stringResource(if (saving) R.string.editor_saving else R.string.editor_save_copy),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (canSave) 1f else 0.45f),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -941,6 +1008,7 @@ fun EditorScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .onSizeChanged { bottomSheetHeightPx = it.height }
                     .navigationBarsPadding()
                     .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
                     .heightIn(max = sheetMaxHeight)
@@ -957,28 +1025,50 @@ fun EditorScreen(
                 ) {
                 when (tab) {
                     EditTab.Adjust -> {
-                        AdjustSlider(stringResource(R.string.editor_brightness), s.brightness) {
+                        AdjustSlider(
+                            label = stringResource(R.string.editor_brightness),
+                            value = effectiveState.brightness,
+                            onLiveChange = { previewAdjust = effectiveState.copy(brightness = it) },
+                        ) {
+                            previewAdjust = null
                             history.commit(s.copy(brightness = it))
                         }
-                        AdjustSlider(stringResource(R.string.editor_contrast), s.contrast) {
+                        AdjustSlider(
+                            label = stringResource(R.string.editor_contrast),
+                            value = effectiveState.contrast,
+                            onLiveChange = { previewAdjust = effectiveState.copy(contrast = it) },
+                        ) {
+                            previewAdjust = null
                             history.commit(s.copy(contrast = it))
                         }
-                        AdjustSlider(stringResource(R.string.editor_saturation), s.saturation) {
+                        AdjustSlider(
+                            label = stringResource(R.string.editor_saturation),
+                            value = effectiveState.saturation,
+                            onLiveChange = { previewAdjust = effectiveState.copy(saturation = it) },
+                        ) {
+                            previewAdjust = null
                             history.commit(s.copy(saturation = it))
                         }
-                        AdjustSlider(stringResource(R.string.editor_warmth), s.warmth) {
+                        AdjustSlider(
+                            label = stringResource(R.string.editor_warmth),
+                            value = effectiveState.warmth,
+                            onLiveChange = { previewAdjust = effectiveState.copy(warmth = it) },
+                        ) {
+                            previewAdjust = null
                             history.commit(s.copy(warmth = it))
                         }
                         AdjustSlider(
                             label = stringResource(R.string.editor_vignette),
-                            value = s.vignette,
+                            value = effectiveState.vignette,
                             range = 0f..1f,
+                            onLiveChange = { previewAdjust = effectiveState.copy(vignette = it) },
                         ) {
+                            previewAdjust = null
                             history.commit(s.copy(vignette = it))
                         }
                     }
                     EditTab.Presets -> LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(FilterPreset.entries) { p ->
+                        items(FilterPreset.entries, key = { it.name }) { p ->
                             val active = s.preset == p.name
                             val thumb = presetThumbs[p]
                             Column(
@@ -1043,7 +1133,7 @@ fun EditorScreen(
                                 Triple(35f / 45f, R.string.editor_crop_passport, ""),
                                 Triple(9f / 16f, R.string.editor_crop_wallpaper, ""),
                             )
-                            items(ratios.size) { idx ->
+                            items(ratios.size, key = { it }) { idx ->
                                 val (r, res, fixedLabel) = ratios[idx]
                                 val label = if (res != null) stringResource(res) else fixedLabel
                                 TextButton(
@@ -1083,33 +1173,37 @@ fun EditorScreen(
                         ) {
                             history.commit(s.copy(straightenDeg = it))
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             TextButton(
                                 onClick = {
                                     if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     history.commit(s.copy(rotationQuarter = (s.rotationQuarter + 3) % 4))
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) { Text(stringResource(R.string.editor_rotate_left), color = MaterialTheme.colorScheme.onSurface) }
+                            ) { Text(stringResource(R.string.editor_rotate_left), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false) }
                             TextButton(
                                 onClick = {
                                     if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     history.commit(s.copy(rotationQuarter = (s.rotationQuarter + 1) % 4))
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) { Text(stringResource(R.string.editor_rotate_right), color = MaterialTheme.colorScheme.onSurface) }
+                            ) { Text(stringResource(R.string.editor_rotate_right), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false) }
                             TextButton(
                                 onClick = {
                                     if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     history.commit(s.copy(flipH = !s.flipH))
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) { Text(stringResource(R.string.editor_flip), color = MaterialTheme.colorScheme.onSurface) }
+                            ) { Text(stringResource(R.string.editor_flip), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false) }
                             if (abs(s.straightenDeg) > 0.05f) {
                                 TextButton(
                                     onClick = { history.commit(s.copy(straightenDeg = 0f)) },
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_reset_straighten"),
-                                ) { Text("0°", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont), color = MaterialTheme.colorScheme.primary) }
+                                ) { Text("0°", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont), color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false) }
                             }
                         }
                     }
@@ -1175,26 +1269,43 @@ fun EditorScreen(
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    EditTab.entries.forEach { t ->
-                        TextButton(
-                            onClick = { tab = t },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text(
-                                stringResource(t.labelRes),
-                                color = if (t == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .widthIn(min = maxWidth),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        EditTab.entries.forEach { t ->
+                            TextButton(
+                                onClick = { tab = t },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(t.labelRes),
+                                    color = if (t == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
-                    }
-                    if (hasEdits) {
-                        TextButton(
-                            onClick = {
-                                if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                history.reset()
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_reset_button"),
-                        ) { Text(stringResource(R.string.editor_reset), color = MaterialTheme.colorScheme.error) }
+                        if (hasEdits) {
+                            TextButton(
+                                onClick = {
+                                    if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    history.reset()
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_reset_button"),
+                            ) {
+                                Text(
+                                    stringResource(R.string.editor_reset),
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1235,6 +1346,7 @@ private fun CropHandlesOverlay(
     var r by remember(left, top, right, bottom) { mutableFloatStateOf(right) }
     var b by remember(left, top, right, bottom) { mutableFloatStateOf(bottom) }
     var activeCorner by remember { mutableStateOf<Int?>(null) } // 0=TL,1=TR,2=BL,3=BR
+    val currentOnCommitCrop by rememberUpdatedState(onCommitCrop)
     val minSpan = 0.15f
 
     Canvas(
@@ -1283,7 +1395,7 @@ private fun CropHandlesOverlay(
                     },
                     onDragEnd = {
                         activeCorner = null
-                        onCommitCrop(l, t, r, b)
+                        currentOnCommitCrop(l, t, r, b)
                     },
                     onDragCancel = {
                         activeCorner = null
@@ -1336,16 +1448,30 @@ private fun AdjustSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float> = -1f..1f,
+    onLiveChange: ((Float) -> Unit)? = null,
     onCommit: (Float) -> Unit,
 ) {
     var live by remember(value) { mutableFloatStateOf(value) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             label,
-            Modifier.padding(end = 8.dp),
+            Modifier
+                .widthIn(min = 76.dp, max = 108.dp)
+                .padding(end = 8.dp),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Slider(live, { live = it }, onValueChangeFinished = { onCommit(live) }, valueRange = range)
+        Slider(
+            value = live,
+            onValueChange = {
+                live = it
+                onLiveChange?.invoke(it)
+            },
+            onValueChangeFinished = { onCommit(live) },
+            valueRange = range,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

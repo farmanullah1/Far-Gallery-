@@ -637,3 +637,22 @@ class IncomingMediaResolver(private val resolver: ContentResolver, private val m
         }
     }
 }
+
+/**
+ * Opens an output stream for [uri], falling back across `"wt"`, `"w"`, and default mode
+ * for physical-device DocumentProviders / SD-card providers that reject `"wt"`.
+ */
+fun ContentResolver.openOutputStreamResilient(uri: Uri): java.io.OutputStream? {
+    for (mode in arrayOf("wt", "w")) {
+        val stream = try {
+            openOutputStream(uri, mode)
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (stream != null) return stream
+    }
+    return openOutputStream(uri)
+}
+

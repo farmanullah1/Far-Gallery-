@@ -1,6 +1,5 @@
 package com.example.app
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
@@ -22,16 +21,20 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -115,6 +118,7 @@ import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
+import com.example.ui.theme.findActivity
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -151,6 +155,8 @@ fun MediaDetailsSheetContent(
         Column(
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -218,7 +224,10 @@ fun MediaDetailsSheetContent(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TextButton(
                         onClick = {
                             copyPlainTextToClipboard(ctx, "Location", "$lat,$lon")
@@ -228,7 +237,9 @@ fun MediaDetailsSheetContent(
                     ) {
                         Text(
                             if (coordsCopied) stringResource(R.string.viewer_location_copied)
-                            else stringResource(R.string.viewer_location_copy)
+                            else stringResource(R.string.viewer_location_copy),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                     TextButton(
@@ -245,14 +256,19 @@ fun MediaDetailsSheetContent(
                                         Uri.encode(item.title),
                                     )
                                 )
-                                (ctx as? Activity ?: ctx).startActivity(
-                                    Intent.createChooser(Intent(Intent.ACTION_VIEW, geoUri), null)
-                                )
+                                val chooser = Intent.createChooser(Intent(Intent.ACTION_VIEW, geoUri), null).apply {
+                                    if (ctx.findActivity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                (ctx.findActivity() ?: ctx).startActivity(chooser)
                             }
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("details_gps_maps"),
                     ) {
-                        Text(stringResource(R.string.viewer_location_open_map))
+                        Text(
+                            stringResource(R.string.viewer_location_open_map),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
@@ -296,20 +312,28 @@ fun MediaDetailsSheetContent(
         // Local Room tags
         Text("Local tags", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         if (tags.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 tags.forEach { tag ->
                     InputChip(
                         selected = false,
                         onClick = { onTagClick?.invoke(tag.name) ?: onRemoveTag(tag.id) },
                         label = { Text(tag.name) },
                         trailingIcon = {
-                            Icon(
-                                Icons.Filled.Close,
-                                "Remove tag",
+                            Box(
                                 Modifier
-                                    .size(18.dp)
+                                    .sizeIn(minWidth = 32.dp, minHeight = 32.dp)
                                     .clickable { onRemoveTag(tag.id) },
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    "Remove tag",
+                                    Modifier.size(18.dp),
+                                )
+                            }
                         },
                     )
                 }
@@ -339,14 +363,25 @@ fun MediaDetailsSheetContent(
         // On-device OCR text
         if (!item.isVideo) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Text in photo (on-device OCR)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    "Text in photo (on-device OCR)",
+                    Modifier.weight(1f).padding(end = 8.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 if (ocrLoading) {
                     CircularProgressIndicator(Modifier.size(18.dp))
                 } else {
                     TextButton(
                         onClick = onScanOcr,
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) { Text(if (ocrText == null) "Scan text" else "Rescan") }
+                    ) {
+                        Text(
+                            if (ocrText == null) "Scan text" else "Rescan",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
             if (!ocrText.isNullOrBlank()) {
@@ -400,18 +435,25 @@ fun AlbumPickerDialog(
                 } else if (albums.isEmpty()) {
                     Text("No albums yet. Create one below.")
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
                         items(albums, key = { it.id }) { a ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .clickable { onPickAlbum(a) }
                                     .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(Icons.Filled.PhotoAlbum, null, tint = MaterialTheme.colorScheme.primary)
-                                Text(a.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                                Text(
+                                    a.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -420,19 +462,28 @@ fun AlbumPickerDialog(
         },
         confirmButton = {
             if (creating) {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) {
-                        onCreateAlbum(name.trim())
-                        creating = false
-                        name = ""
-                    }
-                }) { Text(stringResource(R.string.action_create)) }
+                TextButton(
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            onCreateAlbum(name.trim())
+                            creating = false
+                            name = ""
+                        }
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text(stringResource(R.string.action_create)) }
             } else {
-                TextButton(onClick = { creating = true }) { Text("New album") }
+                TextButton(
+                    onClick = { creating = true },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) { Text("New album") }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -476,13 +527,19 @@ fun AlbumCoverPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onPickCover(null)
-                onDismiss()
-            }) { Text("Reset auto") }
+            TextButton(
+                onClick = {
+                    onPickCover(null)
+                    onDismiss()
+                },
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) { Text("Reset auto") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
@@ -507,7 +564,7 @@ fun SubCollectionHeader(
             if (secondaryActionLabel != null && onSecondaryAction != null) {
                 TextButton(onClick = onSecondaryAction, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                     Icon(Icons.Filled.Image, null, Modifier.size(18.dp))
-                    Text(" $secondaryActionLabel")
+                    Text(" $secondaryActionLabel", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (actionLabel != null && onAction != null) {
@@ -516,7 +573,7 @@ fun SubCollectionHeader(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("collection_primary_action"),
                 ) {
                     Icon(actionIcon, null, Modifier.size(18.dp))
-                    Text(" $actionLabel")
+                    Text(" $actionLabel", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
         },
@@ -665,25 +722,29 @@ fun FilesTab(
                 is FilesEvent.PreviewFile -> previewing = Triple(e.uri, e.mime, e.name)
                 is FilesEvent.OpenGalleryMedia -> onOpenMedia(e.uri, e.name, e.isVideo)
                 is FilesEvent.OpenFile -> runCatching {
-                    ctx.startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(e.uri, e.mime)
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                            null,
-                        )
-                    )
+                    val host = ctx.findActivity()
+                    val chooser = Intent.createChooser(
+                        Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(e.uri, e.mime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                        null,
+                    ).apply {
+                        if (host == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    (host ?: ctx).startActivity(chooser)
                 }.onFailure { message = "No app found to open this file." }
                 is FilesEvent.Share -> runCatching {
-                    ctx.startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_SEND_MULTIPLE)
-                                .setType("*/*")
-                                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(e.uris))
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                            null,
-                        )
-                    )
+                    val host = ctx.findActivity()
+                    val chooser = Intent.createChooser(
+                        Intent(Intent.ACTION_SEND_MULTIPLE)
+                            .setType("*/*")
+                            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(e.uris))
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                        null,
+                    ).apply {
+                        if (host == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    (host ?: ctx).startActivity(chooser)
                 }.onFailure { message = "Couldn't open share chooser." }
                 is FilesEvent.AskRename -> renaming = e.entry
                 is FilesEvent.AskBulkRename -> bulkRenaming = e.entries
@@ -734,28 +795,32 @@ fun FilesTab(
                 )
             },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TextButton(
                         onClick = {
                             fvm.confirmPasteWithPolicy(Collision.Skip)
                             conflicting = null
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("conflict_skip"),
-                    ) { Text(stringResource(R.string.files_conflict_skip)) }
+                    ) { Text(stringResource(R.string.files_conflict_skip), maxLines = 1, softWrap = false) }
                     TextButton(
                         onClick = {
                             fvm.confirmPasteWithPolicy(Collision.Rename)
                             conflicting = null
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("conflict_keep_both"),
-                    ) { Text(stringResource(R.string.files_conflict_keep_both)) }
+                    ) { Text(stringResource(R.string.files_conflict_keep_both), maxLines = 1, softWrap = false) }
                     TextButton(
                         onClick = {
                             fvm.confirmPasteWithPolicy(Collision.Replace)
                             conflicting = null
                         },
                         modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("conflict_replace"),
-                    ) { Text(stringResource(R.string.files_conflict_replace)) }
+                    ) { Text(stringResource(R.string.files_conflict_replace), maxLines = 1, softWrap = false) }
                 }
             },
             dismissButton = {
@@ -780,8 +845,18 @@ fun FilesTab(
             onDismissRequest = { bulkRenaming = null },
             title = { Text(stringResource(R.string.files_bulk_rename_title, list.size)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         FarFilterPill(
                             selected = mode == BulkRenameMode.NumberedPrefix,
                             label = stringResource(R.string.files_bulk_rename_prefix_mode),
@@ -961,7 +1036,13 @@ fun FilesTab(
             onDismissRequest = { props = null },
             title = { Text(e.name) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text("Type: ${e.typeLabel}")
                     Text("Path: $path")
                     e.sizeBytes?.let { Text("Size: ${humanSize(it)}") }
@@ -1061,12 +1142,14 @@ fun FilesTab(
                             TextButton(
                                 onClick = {
                                     runCatching {
-                                        (ctx as? Activity ?: ctx).startActivity(
-                                            Intent.createChooser(
-                                                Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                                null,
-                                            )
-                                        )
+                                        val host = ctx.findActivity()
+                                        val chooser = Intent.createChooser(
+                                            Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                            null,
+                                        ).apply {
+                                            if (host == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        (host ?: ctx).startActivity(chooser)
                                     }.onFailure { err ->
                                         LocalDiagnostics.recordEvent(ctx, "FG-FILES-OPEN", "files_preview", err.javaClass.simpleName)
                                         message = "No app found to open this file."

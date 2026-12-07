@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -462,7 +465,7 @@ fun DuplicatesScreen(
             contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(DupReviewMode.entries) { m ->
+            items(DupReviewMode.entries, key = { it.name }) { m ->
                 FarFilterPill(
                     label = stringResource(m.labelRes),
                     selected = mode == m,
@@ -479,16 +482,28 @@ fun DuplicatesScreen(
 
         when (mode) {
             DupReviewMode.Exact -> {
-                if (scanning != null) {
-                    Column(Modifier.padding(horizontal = FarSpacing.screenPadding)) {
-                        LinearProgressIndicator(
-                            progress = { if (scanning.total == 0) 0f else scanning.hashed.toFloat() / scanning.total },
-                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        )
-                        Text("Checking ${scanning.hashed} of ${scanning.total} files…", style = MaterialTheme.typography.labelMedium)
+                if (scanning != null && groups.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(
+                            Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = FarSpacing.screenPadding),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { if (scanning.total == 0) 0f else scanning.hashed.toFloat() / scanning.total },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                "Checking ${scanning.hashed} of ${scanning.total} files…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-                if (scanning == null && groups.isEmpty()) {
+                } else if (scanning == null && groups.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         EmptyState(
                             Icons.Filled.ContentCopy,
@@ -497,6 +512,15 @@ fun DuplicatesScreen(
                         )
                     }
                 } else {
+                    if (scanning != null) {
+                        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = FarSpacing.screenPadding)) {
+                            LinearProgressIndicator(
+                                progress = { if (scanning.total == 0) 0f else scanning.hashed.toFloat() / scanning.total },
+                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            )
+                            Text("Checking ${scanning.hashed} of ${scanning.total} files…", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     val activeMarkedIds = marked.filterValues { it }.keys
                     val reclaimable = DuplicateLogic.reclaimableBytes(groups, activeMarkedIds)
                     EditorialGlassCard(
@@ -518,7 +542,11 @@ fun DuplicatesScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             FarFilterPill(
                                 label = stringResource(R.string.dup_smart_select),
                                 selected = activeMarkedIds.isNotEmpty(),
@@ -562,7 +590,7 @@ fun DuplicatesScreen(
                                         items(g.items, key = { it.row.id }) { d ->
                                             val ticked = marked[d.row.id] == true
                                             val othersKept = g.items.count { it.row.id != d.row.id && marked[it.row.id] != true }
-                                            Column(Modifier.size(width = 124.dp, height = 196.dp)) {
+                                            Column(Modifier.width(124.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Box(
                                                     Modifier
                                                         .size(120.dp)
@@ -571,19 +599,38 @@ fun DuplicatesScreen(
                                                 ) {
                                                     AsyncImage(d.row.uri, d.row.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                                 }
-                                                Text(d.row.name, maxLines = 1, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                                                Text(
+                                                    d.row.name,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
                                                 if (d.protected) {
                                                     Text(
                                                         if (d.isFavorite) "Favorite — kept" else "In album — kept",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = MaterialTheme.colorScheme.primary,
                                                     )
                                                 } else {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    val canToggle = ticked || othersKept > 0
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .defaultMinSize(minHeight = 48.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable(enabled = canToggle) {
+                                                                val want = !ticked
+                                                                if (!want || othersKept > 0) marked[d.row.id] = want
+                                                            },
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
                                                         Checkbox(
                                                             checked = ticked,
                                                             onCheckedChange = { want -> if (!want || othersKept > 0) marked[d.row.id] = want },
-                                                            enabled = ticked || othersKept > 0,
+                                                            enabled = canToggle,
                                                         )
                                                         Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
                                                     }
@@ -605,7 +652,12 @@ fun DuplicatesScreen(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("duplicates_trash_button"),
                     ) {
-                        Text("Move ${chosen.size} to Recently Deleted")
+                        Text(
+                            "Move ${chosen.size} to Recently Deleted",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -646,7 +698,7 @@ fun DuplicatesScreen(
                                             val isBest = d.row.id == burst.bestFrameId
                                             val ticked = burstMarked[d.row.id] == true
                                             val othersKept = burst.items.count { it.row.id != d.row.id && burstMarked[it.row.id] != true }
-                                            Column(Modifier.size(width = 132.dp, height = 216.dp)) {
+                                            Column(Modifier.width(132.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                 Box(
                                                     Modifier
                                                         .size(124.dp)
@@ -681,15 +733,28 @@ fun DuplicatesScreen(
                                                 if (d.protected) {
                                                     Text(
                                                         if (d.isFavorite) "Favorite — kept" else "In album — kept",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary,
                                                     )
                                                 } else {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    val canToggle = ticked || othersKept > 0
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .defaultMinSize(minHeight = 48.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable(enabled = canToggle) {
+                                                                val want = !ticked
+                                                                if (!want || othersKept > 0) burstMarked[d.row.id] = want
+                                                            },
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
                                                         Checkbox(
                                                             checked = ticked,
                                                             onCheckedChange = { want -> if (!want || othersKept > 0) burstMarked[d.row.id] = want },
-                                                            enabled = ticked || othersKept > 0,
+                                                            enabled = canToggle,
                                                         )
                                                         Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium)
                                                     }
@@ -711,25 +776,39 @@ fun DuplicatesScreen(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("bursts_trash_button"),
                     ) {
-                        Text("Move ${chosen.size} to Recently Deleted")
+                        Text(
+                            "Move ${chosen.size} to Recently Deleted",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
 
             DupReviewMode.Blurry -> {
-                if (blurScanning != null) {
-                    Column(Modifier.padding(horizontal = FarSpacing.screenPadding)) {
-                        LinearProgressIndicator(
-                            progress = { if (blurScanning.total == 0) 0f else blurScanning.checked.toFloat() / blurScanning.total },
-                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        )
-                        Text(
-                            stringResource(R.string.dup_blurry_scanning, blurScanning.checked, blurScanning.total),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                if (blurScanning != null && blurryItems.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(
+                            Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = FarSpacing.screenPadding),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { if (blurScanning.total == 0) 0f else blurScanning.checked.toFloat() / blurScanning.total },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                stringResource(R.string.dup_blurry_scanning, blurScanning.checked, blurScanning.total),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-                if (blurScanning == null && blurryItems.isEmpty()) {
+                } else if (blurScanning == null && blurryItems.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         EmptyState(
                             Icons.Filled.BlurOn,
@@ -738,6 +817,18 @@ fun DuplicatesScreen(
                         )
                     }
                 } else {
+                    if (blurScanning != null) {
+                        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = FarSpacing.screenPadding)) {
+                            LinearProgressIndicator(
+                                progress = { if (blurScanning.total == 0) 0f else blurScanning.checked.toFloat() / blurScanning.total },
+                                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            )
+                            Text(
+                                stringResource(R.string.dup_blurry_scanning, blurScanning.checked, blurScanning.total),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
                     val markedBytes = blurryItems.filter { blurMarked[it.item.row.id] == true }
                         .sumOf { it.item.row.sizeBytes.coerceAtLeast(0L) }
                     Text(
@@ -748,7 +839,10 @@ fun DuplicatesScreen(
                         ),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
                     )
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 8.dp),
@@ -817,7 +911,12 @@ fun DuplicatesScreen(
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("blurry_trash_button"),
                     ) {
-                        Text("Move ${chosen.size} to Recently Deleted")
+                        Text(
+                            "Move ${chosen.size} to Recently Deleted",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

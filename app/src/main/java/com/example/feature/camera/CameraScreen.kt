@@ -28,15 +28,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -88,6 +92,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.LifecycleEventObserver
+import com.example.ui.theme.findActivity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +120,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.app.copyPlainTextToClipboard
@@ -273,12 +280,17 @@ fun CameraScreen(
     val previewView = remember { mutableStateOf<PreviewView?>(null) }
     val ctx = LocalContext.current
 
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val topClearance = statusTop + 68.dp
+    val bottomClearance = navBottom + 204.dp
+
     BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
-        val squareSide = minOf(maxWidth, (maxHeight - 320.dp).coerceAtLeast(180.dp))
+        val squareSide = minOf(maxWidth, (maxHeight - topClearance - bottomClearance).coerceAtLeast(180.dp))
         val viewfinder = if (state.mode == CameraMode.Square) {
-            Modifier.align(Alignment.TopCenter).padding(top = 96.dp).size(squareSide)
+            Modifier.align(Alignment.TopCenter).padding(top = topClearance).size(squareSide)
         } else {
-            Modifier.fillMaxSize().padding(top = 96.dp, bottom = 230.dp)
+            Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance)
         }
 
         val currentZoom by rememberUpdatedState(state.zoom)
@@ -318,6 +330,7 @@ fun CameraScreen(
         }
         FocusIndicator(
             point = focusPoint,
+            topOffset = topClearance,
             ev = state.exposureEv,
             locked = state.aeAfLocked,
             range = caps.exposureRange,
@@ -436,7 +449,8 @@ fun CameraScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp)
-                        .background(Color.White.copy(0.14f), RoundedCornerShape(22.dp))
+                        .background(Color(0xD812141C), RoundedCornerShape(22.dp))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(22.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -577,19 +591,31 @@ fun CameraScreen(
                     onOpenUri = { target ->
                         val parsed = safeParseMediaUri(target)
                         if (parsed != null) {
-                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, parsed)) }
-                                .onFailure { err -> LocalDiagnostics.recordEvent(ctx, "FG-CAM-QR", "camera_qr", err.javaClass.simpleName) }
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                                    if (ctx.findActivity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                (ctx.findActivity() ?: ctx).startActivity(intent)
+                            }.onFailure { err -> LocalDiagnostics.recordEvent(ctx, "FG-CAM-QR", "camera_qr", err.javaClass.simpleName) }
                         }
                         onDismissQr()
                     },
                     onDialNumber = { number ->
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$number"))) }
-                            .onFailure { err -> LocalDiagnostics.recordEvent(ctx, "FG-CAM-QR", "camera_qr", err.javaClass.simpleName) }
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$number")).apply {
+                                if (ctx.findActivity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            (ctx.findActivity() ?: ctx).startActivity(intent)
+                        }.onFailure { err -> LocalDiagnostics.recordEvent(ctx, "FG-CAM-QR", "camera_qr", err.javaClass.simpleName) }
                         onDismissQr()
                     },
                     onSendEmail = { mailtoUri ->
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_SENDTO, android.net.Uri.parse(mailtoUri))) }
-                            .onFailure { err -> LocalDiagnostics.recordEvent(ctx, "FG-CAM-QR", "camera_qr", err.javaClass.simpleName) }
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse(mailtoUri)).apply {
+                                if (ctx.findActivity() == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            (ctx.findActivity() ?: ctx).startActivity(intent)
+                        }.onFailure { err -> LocalDiagnostics.recordEvent(ctx, "FG-CAM-QR", "camera_qr", err.javaClass.simpleName) }
                         onDismissQr()
                     },
                     onDismiss = onDismissQr,
@@ -823,7 +849,7 @@ private fun ScanStackDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(pages) { idx, uri ->
+                    itemsIndexed(pages, key = { idx, uri -> "${uri}_$idx" }) { idx, uri ->
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -1097,8 +1123,29 @@ private fun CameraPreview(
     val owner = LocalLifecycleOwner.current
     val currentOnPreviewBound by rememberUpdatedState(onPreviewBound)
     val attachedView = remember { mutableStateOf<PreviewView?>(null) }
-    DisposableEffect(controller, owner) {
+    DisposableEffect(controller, owner, attachedView.value) {
+        val view = attachedView.value
+        fun tryBind() {
+            val activeView = attachedView.value ?: return
+            if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) return
+            CameraPreviewBindings.claim(controller, activeView)
+            if (activeView.controller !== controller) {
+                activeView.controller = controller
+            }
+            runCatching { controller.bindToLifecycle(owner) }
+                .onSuccess { currentOnPreviewBound() }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_CREATE || event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME) {
+                tryBind()
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        if (view != null) {
+            tryBind()
+        }
         onDispose {
+            owner.lifecycle.removeObserver(observer)
             CameraPreviewBindings.releaseIfCurrent(controller, attachedView.value)
         }
     }
@@ -1106,13 +1153,12 @@ private fun CameraPreview(
         modifier = modifier,
         factory = { ctx: Context ->
             PreviewView(ctx).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 scaleType = PreviewView.ScaleType.FILL_CENTER
                 CameraPreviewBindings.claim(controller, this)
                 attachedView.value = this
                 this.controller = controller
-                runCatching { controller.bindToLifecycle(owner) }
                 onPreviewView(this)
-                currentOnPreviewBound()
             }
         },
         update = { view ->
@@ -1120,8 +1166,10 @@ private fun CameraPreview(
             attachedView.value = view
             if (view.controller !== controller) {
                 view.controller = controller
-                runCatching { controller.bindToLifecycle(owner) }
-                currentOnPreviewBound()
+                if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+                    runCatching { controller.bindToLifecycle(owner) }
+                        .onSuccess { currentOnPreviewBound() }
+                }
             }
         },
         onReset = { view ->
@@ -1129,6 +1177,7 @@ private fun CameraPreview(
         },
         onRelease = { view ->
             view.controller = null
+            if (attachedView.value === view) attachedView.value = null
             CameraPreviewBindings.releaseIfCurrent(controller, view)
         },
     )
@@ -1178,7 +1227,10 @@ private fun trim(v: Float) = if (v % 1f == 0f) v.toInt().toString() else "%.1f".
 
 @Composable
 private fun ModeCarousel(modes: List<CameraMode>, current: CameraMode, onPick: (CameraMode) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         modes.forEach { m ->
             val c by animateColorAsState(if (m == current) FarPalette.CameraYellow else Color.White, label = "mode")
             Box(
@@ -1195,6 +1247,8 @@ private fun ModeCarousel(modes: List<CameraMode>, current: CameraMode, onPick: (
                     color = c,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -1282,6 +1336,7 @@ private fun CircleIcon(
 @Composable
 private fun FocusIndicator(
     point: Offset?,
+    topOffset: Dp,
     ev: Float,
     locked: Boolean,
     range: ClosedFloatingPointRange<Float>,
@@ -1299,7 +1354,7 @@ private fun FocusIndicator(
     }
     val density = LocalDensity.current
     val half = with(density) { 36.dp.toPx() }
-    val top = with(density) { 96.dp.toPx() }
+    val top = with(density) { topOffset.toPx() }
     Box(
         Modifier
             .offset { IntOffset((point.x - half).roundToInt(), (point.y - half + top).roundToInt()) }

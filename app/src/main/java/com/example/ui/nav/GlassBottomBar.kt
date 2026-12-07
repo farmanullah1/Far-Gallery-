@@ -224,7 +224,7 @@ fun GlassNavRail(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .defaultMinSize(minHeight = 56.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
                             if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f)
@@ -275,9 +275,9 @@ private fun TabPill(glass: FarGlassState, selected: FarTab, onSelect: (FarTab) -
     }
     BoxWithConstraints(
         modifier
-            .height(56.dp)
-            .glass(glass, RoundedCornerShape(28.dp))
-            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(28.dp))
+            .height(60.dp)
+            .glass(glass, RoundedCornerShape(30.dp))
+            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(30.dp))
             .padding(4.dp)
     ) {
         val tabWidth = maxWidth / tabs.size
@@ -286,10 +286,10 @@ private fun TabPill(glass: FarGlassState, selected: FarTab, onSelect: (FarTab) -
             Modifier
                 .offset(x = indicatorX)
                 .width(tabWidth)
-                .height(48.dp)
+                .height(52.dp)
                 .background(
                     MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.14f),
-                    RoundedCornerShape(24.dp),
+                    RoundedCornerShape(26.dp),
                 )
         )
         Row(Modifier.fillMaxWidth()) {
@@ -300,7 +300,7 @@ private fun TabPill(glass: FarGlassState, selected: FarTab, onSelect: (FarTab) -
                 Column(
                     Modifier
                         .width(tabWidth)
-                        .height(48.dp)
+                        .height(52.dp)
                         .testTag(tab.tag)
                         .semantics { role = Role.Tab; this.selected = isSel; contentDescription = label }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {

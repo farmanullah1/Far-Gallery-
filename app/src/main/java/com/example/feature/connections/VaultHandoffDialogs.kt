@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.integration.fargallery.FarGalleryIntegrationContract
@@ -48,7 +52,12 @@ fun VaultHideConfirmDialog(
             Text(stringResource(R.string.dialog_hide_in_vault_title))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(10.dp),
@@ -93,7 +102,12 @@ fun VaultHideConfirmDialog(
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("vault_confirm_button"),
             ) {
-                Text(stringResource(R.string.dialog_hide_in_vault_confirm))
+                Text(
+                    stringResource(R.string.dialog_hide_in_vault_confirm),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
         dismissButton = {
@@ -103,7 +117,11 @@ fun VaultHideConfirmDialog(
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("vault_cancel_button"),
             ) {
-                Text(stringResource(R.string.dialog_hide_in_vault_cancel))
+                Text(
+                    stringResource(R.string.dialog_hide_in_vault_cancel),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         },
     )
@@ -176,7 +194,12 @@ fun VaultUnavailableDialog(
             Text(stringResource(R.string.dialog_hide_in_vault_unavailable_title))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = body,
                     style = MaterialTheme.typography.bodyMedium,
@@ -191,7 +214,12 @@ fun VaultUnavailableDialog(
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("vault_unavailable_open_connections"),
             ) {
-                Text(stringResource(R.string.dialog_hide_in_vault_open_connections))
+                Text(
+                    stringResource(R.string.dialog_hide_in_vault_open_connections),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
         dismissButton = {
@@ -201,7 +229,11 @@ fun VaultUnavailableDialog(
                     .defaultMinSize(minHeight = 48.dp)
                     .testTag("vault_unavailable_cancel"),
             ) {
-                Text(stringResource(R.string.dialog_hide_in_vault_cancel))
+                Text(
+                    stringResource(R.string.dialog_hide_in_vault_cancel),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         },
     )

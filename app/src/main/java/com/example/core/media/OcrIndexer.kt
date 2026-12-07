@@ -101,26 +101,40 @@ class OcrIndexer(private val context: Context) {
             }
         }
         if (candidates.isEmpty()) return@withContext 0
+        runCatching { MlKitContext.initializeIfNeeded(context.applicationContext) }
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         val total = candidates.size
         var doneCount = 0
-        val result = batch(candidates, idSelector = { it.id }) { row ->
-            val bmp = when (val decoded = safeDecode { decodeBounded(row.uri, 1024) }) {
-                is FarResult.Ok -> decoded.value
-                is FarResult.Err -> throw IllegalStateException(decoded.error.code)
-            }
-            val indexed = try {
-                val text = when (val recognized = recognizeTextSafe(bmp)) {
-                    is FarResult.Ok -> recognized.value
-                    is FarResult.Err -> throw IllegalStateException(recognized.error.code)
+        val result = try {
+            batch(candidates, idSelector = { it.id }) { row ->
+                val bmp = when (val decoded = safeDecode { decodeBounded(row.uri, 1024) }) {
+                    is FarResult.Ok -> decoded.value
+                    is FarResult.Err -> throw IllegalStateException(decoded.error.code)
                 }
-                db.ocr().upsert(OcrIndexEntity(row.id, row.uri.toString(), text, System.currentTimeMillis()))
-                text.isNotBlank()
-            } finally {
-                bmp.recycle()
+                val indexed = try {
+                    val textRes = safeMl(timeoutMs = 15_000L) {
+                        val image = InputImage.fromBitmap(bmp, 0)
+                        suspendCancellableCoroutine { cont ->
+                            recognizer.process(image)
+                                .addOnSuccessListener { res -> if (cont.isActive) cont.resume(res.text.trim()) }
+                                .addOnFailureListener { err -> if (cont.isActive) cont.resumeWithException(err) }
+                        }
+                    }
+                    val text = when (textRes) {
+                        is FarResult.Ok -> textRes.value
+                        is FarResult.Err -> throw IllegalStateException(textRes.error.code)
+                    }
+                    db.ocr().upsert(OcrIndexEntity(row.id, row.uri.toString(), text, System.currentTimeMillis()))
+                    text.isNotBlank()
+                } finally {
+                    bmp.recycle()
+                }
+                doneCount++
+                onProgress(doneCount, total)
+                indexed
             }
-            doneCount++
-            onProgress(doneCount, total)
-            indexed
+        } finally {
+            runCatching { recognizer.close() }
         }
         if (result.failures.isNotEmpty()) {
             doneCount = total

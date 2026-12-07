@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -74,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,7 +86,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -205,7 +210,13 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
     val ctx = LocalContext.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val density = LocalDensity.current
     if (state.selectedPlaceId == null) {
+        var locationsHeaderHeightPx by remember { mutableIntStateOf(0) }
+        val locationsTopPad = with(density) {
+            val measured = locationsHeaderHeightPx.toDp()
+            if (measured > 0.dp) measured else statusTop + 72.dp
+        }
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier
@@ -214,7 +225,7 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                     .fillMaxSize()
                     .glassSource(glass),
                 contentPadding = PaddingValues(
-                    top = statusTop + 72.dp,
+                    top = locationsTopPad,
                     bottom = navBottom + FarSpacing.bottomDockClearance,
                     start = FarSpacing.screenPadding,
                     end = FarSpacing.screenPadding,
@@ -254,10 +265,13 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                 stringResource(R.string.nav_files),
                 style = MaterialTheme.typography.displayLarge,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .widthIn(max = 720.dp)
                     .fillMaxWidth()
+                    .onSizeChanged { locationsHeaderHeightPx = it.height }
                     .statusBarsPadding()
                     .padding(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
             )
@@ -269,90 +283,106 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
         val semantic = LocalSemanticColors.current
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                Row(
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = FarSpacing.screenPadding, vertical = 8.dp)
-                        .glass(glass, RoundedCornerShape(26.dp))
-                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(26.dp))
-                        .padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .glass(glass, RoundedCornerShape(24.dp))
+                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                 ) {
-                    IconButton(onClick = a::up, modifier = Modifier.size(48.dp).testTag("files_up_button")) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            stringResource(R.string.cd_back),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (state.selection.isNotEmpty()) stringResource(R.string.selected_count, state.selection.size)
-                            else state.crumbs.lastOrNull() ?: stringResource(R.string.nav_files),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        state.folderSummary?.let { (count, bytes) ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = a::up, modifier = Modifier.size(48.dp).testTag("files_up_button")) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                stringResource(R.string.cd_back),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Column(Modifier.weight(1f).padding(end = 4.dp)) {
                             Text(
-                                stringResource(R.string.files_folder_summary, count, Formatter.formatFileSize(ctx, bytes)),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                if (state.selection.isNotEmpty()) stringResource(R.string.selected_count, state.selection.size)
+                                else state.crumbs.lastOrNull() ?: stringResource(R.string.nav_files),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            state.folderSummary?.let { (count, bytes) ->
+                                Text(
+                                    stringResource(R.string.files_folder_summary, count, Formatter.formatFileSize(ctx, bytes)),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    }
-                    if (state.clipboardCount > 0) {
-                        TextButton(onClick = a::paste, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                            Text(stringResource(R.string.action_paste, state.clipboardCount))
-                        }
-                    }
-                    if (state.selectedPlaceId != "starred") {
-                        IconButton(
-                            onClick = a::togglePinCurrent,
-                            modifier = Modifier.size(48.dp).testTag("files_pin_button"),
-                        ) {
-                            Icon(
-                                if (state.isCurrentPinned) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                stringResource(if (state.isCurrentPinned) R.string.files_unpin_folder else R.string.files_pin_folder),
-                                tint = if (state.isCurrentPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            searching = !searching
-                            if (!searching) a.setSearch("")
-                        },
-                        modifier = Modifier.size(48.dp).testTag("files_search_toggle_button"),
-                    ) {
-                        Icon(
-                            if (searching) Icons.Filled.Close else Icons.Filled.Search,
-                            stringResource(R.string.files_filter_hint),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Box {
-                        IconButton(onClick = { sortOpen = true }, modifier = Modifier.size(48.dp).testTag("files_sort_button")) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.filter_sort), tint = MaterialTheme.colorScheme.onSurface)
-                        }
-                        DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                            SortColumn.entries.forEach { col ->
-                                val arrow = if (state.sort == col) (if (state.ascending) " ▲" else " ▼") else ""
-                                DropdownMenuItem(
-                                    text = { Text("${col.name}$arrow", color = MaterialTheme.colorScheme.onSurface) },
-                                    onClick = { sortOpen = false; a.sortBy(col) },
+                        if (state.clipboardCount > 0) {
+                            TextButton(onClick = a::paste, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(
+                                    stringResource(R.string.action_paste, state.clipboardCount),
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
                     }
-                    ViewToggle(state.view, a::setView)
-                    if (state.selectedPlaceId != "starred") {
-                        IconButton(onClick = a::newFolder, modifier = Modifier.size(48.dp).testTag("files_new_folder_button")) {
-                            Icon(Icons.Filled.CreateNewFolder, stringResource(R.string.files_new_folder), tint = MaterialTheme.colorScheme.onSurface)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state.selectedPlaceId != "starred") {
+                            IconButton(
+                                onClick = a::togglePinCurrent,
+                                modifier = Modifier.size(48.dp).testTag("files_pin_button"),
+                            ) {
+                                Icon(
+                                    if (state.isCurrentPinned) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    stringResource(if (state.isCurrentPinned) R.string.files_unpin_folder else R.string.files_pin_folder),
+                                    tint = if (state.isCurrentPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                searching = !searching
+                                if (!searching) a.setSearch("")
+                            },
+                            modifier = Modifier.size(48.dp).testTag("files_search_toggle_button"),
+                        ) {
+                            Icon(
+                                if (searching) Icons.Filled.Close else Icons.Filled.Search,
+                                stringResource(R.string.files_filter_hint),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { sortOpen = true }, modifier = Modifier.size(48.dp).testTag("files_sort_button")) {
+                                Icon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.filter_sort), tint = MaterialTheme.colorScheme.onSurface)
+                            }
+                            DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                                SortColumn.entries.forEach { col ->
+                                    val arrow = if (state.sort == col) (if (state.ascending) " ▲" else " ▼") else ""
+                                    DropdownMenuItem(
+                                        text = { Text("${col.name}$arrow", color = MaterialTheme.colorScheme.onSurface) },
+                                        onClick = { sortOpen = false; a.sortBy(col) },
+                                    )
+                                }
+                            }
+                        }
+                        ViewToggle(state.view, a::setView)
+                        if (state.selectedPlaceId != "starred") {
+                            IconButton(onClick = a::newFolder, modifier = Modifier.size(48.dp).testTag("files_new_folder_button")) {
+                                Icon(Icons.Filled.CreateNewFolder, stringResource(R.string.files_new_folder), tint = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
                     }
                 }
@@ -684,21 +714,27 @@ private fun PathBar(crumbs: List<String>, onCrumb: (Int) -> Unit, modifier: Modi
         modifier
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         crumbs.forEachIndexed { i, c ->
             if (i > 0) Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                c,
+            Box(
                 Modifier
+                    .defaultMinSize(minHeight = 40.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onCrumb(i) }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    c,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -781,9 +817,12 @@ private fun ColumnHeader(state: FilesUiState, a: FilesActions) {
             val active = state.sort == c
             Text(
                 c.name + if (active) (if (state.ascending) " ▲" else " ▼") else "",
-                Modifier.weight(w).clickable { a.sortBy(c) },
+                Modifier.weight(w).defaultMinSize(minHeight = 40.dp).clickable { a.sortBy(c) }.padding(vertical = 8.dp),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -815,7 +854,14 @@ private fun EntryRow(e: FileEntry, selected: Boolean, a: FilesActions) {
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (e.isStarred) Icon(Icons.Filled.Star, stringResource(R.string.files_star), Modifier.size(14.dp), tint = Color(0xFFFF9F0A))
+                        if (e.isStarred) {
+                            Icon(
+                                Icons.Filled.Star,
+                                stringResource(R.string.files_star),
+                                Modifier.size(14.dp),
+                                tint = LocalSemanticColors.current.warning,
+                            )
+                        }
                     }
                     val meta = buildString {
                         e.subtitlePath?.let {
@@ -868,9 +914,9 @@ private fun EntryTile(e: FileEntry, selected: Boolean, a: FilesActions) {
                 .padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.fillMaxWidth()) {
-                Box(Modifier.align(Alignment.Center).padding(top = 6.dp)) {
-                    FileIcon(e, 60.dp)
+            Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = 78.dp)) {
+                Box(Modifier.align(Alignment.BottomCenter).padding(top = 22.dp, bottom = 4.dp)) {
+                    FileIcon(e, 52.dp)
                 }
                 IconButton(
                     onClick = { menu = true },
@@ -947,16 +993,19 @@ private fun FileIcon(e: FileEntry, size: androidx.compose.ui.unit.Dp = 28.dp) {
         )
         return
     }
+    val semantic = LocalSemanticColors.current
     val (icon, tint) = when {
-        e.isDirectory -> Icons.Filled.Folder to Color(0xFF4DA3FF)
-        e.mime?.startsWith("image/") == true -> Icons.Filled.Image to Color(0xFF30D158)
-        e.mime?.startsWith("video/") == true -> Icons.Filled.Movie to Color(0xFFBF5AF2)
-        e.mime == "application/zip" || e.mime == "application/x-zip-compressed" || e.name.endsWith(".zip", ignoreCase = true) -> Icons.Filled.FolderZip to Color(0xFFFF9F0A)
+        e.isDirectory -> Icons.Filled.Folder to MaterialTheme.colorScheme.primary
+        e.mime?.startsWith("image/") == true -> Icons.Filled.Image to semantic.success
+        e.mime?.startsWith("video/") == true -> Icons.Filled.Movie to MaterialTheme.colorScheme.tertiary
+        e.mime == "application/zip" || e.mime == "application/x-zip-compressed" || e.name.endsWith(".zip", ignoreCase = true) ->
+            Icons.Filled.FolderZip to semantic.warning
         else -> Icons.AutoMirrored.Filled.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Icon(icon, null, Modifier.size(size), tint = tint)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaceRow(
     p: Place,
@@ -966,7 +1015,8 @@ private fun PlaceRow(
     onClick: () -> Unit,
 ) {
     val glass = rememberGlass()
-    Row(
+    val hasFooterActions = onRegrant != null || onToggleExpose != null || (onRemove != null && !p.available)
+    Column(
         Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 58.dp)
@@ -974,69 +1024,92 @@ private fun PlaceRow(
             .clickable(enabled = p.available, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("place_${p.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(p.icon, null, Modifier.size(28.dp), tint = if (p.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f)) {
-            Text(
-                p.label + if (!p.available) " (unavailable)" else "",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                p.icon,
+                null,
+                Modifier.size(28.dp),
+                tint = if (p.available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            p.subtitle?.let { sub ->
+            Column(Modifier.weight(1f)) {
                 Text(
-                    sub,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
+                    p.label + if (!p.available) " (unavailable)" else "",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                p.subtitle?.let { sub ->
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (p.isGrant && p.isExposedToPicker && p.available) {
+                    Text(
+                        stringResource(R.string.files_exposed_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                p.usedFraction?.let { LinearProgressIndicator(progress = { it }, Modifier.fillMaxWidth().padding(top = 6.dp)) }
             }
-            if (p.isGrant && p.isExposedToPicker && p.available) {
-                Text(
-                    stringResource(R.string.files_exposed_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            if (onRemove != null && p.available) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.size(48.dp).testTag("place_remove_${p.id}"),
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        stringResource(R.string.files_grant_remove),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else if (!hasFooterActions) {
+                Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            p.usedFraction?.let { LinearProgressIndicator(progress = { it }, Modifier.fillMaxWidth().padding(top = 6.dp)) }
         }
-        if (onRegrant != null) {
-            TextButton(
-                onClick = onRegrant,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("place_regrant_${p.id}"),
+        if (hasFooterActions) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(start = 38.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(stringResource(R.string.files_grant_regrant))
+                if (onRegrant != null) {
+                    TextButton(
+                        onClick = onRegrant,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("place_regrant_${p.id}"),
+                    ) {
+                        Text(stringResource(R.string.files_grant_regrant), maxLines = 1, softWrap = false)
+                    }
+                }
+                if (onToggleExpose != null) {
+                    FarFilterPill(
+                        label = stringResource(if (p.isExposedToPicker) R.string.files_exposed_label else R.string.files_expose_label),
+                        selected = p.isExposedToPicker,
+                        onClick = onToggleExpose,
+                        modifier = Modifier.testTag("place_expose_${p.id}"),
+                    )
+                }
+                if (onRemove != null && !p.available) {
+                    TextButton(
+                        onClick = onRemove,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("place_remove_${p.id}"),
+                    ) {
+                        Text(stringResource(R.string.files_grant_remove), color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
+                    }
+                }
             }
-        }
-        if (onToggleExpose != null) {
-            FarFilterPill(
-                label = stringResource(if (p.isExposedToPicker) R.string.files_exposed_label else R.string.files_expose_label),
-                selected = p.isExposedToPicker,
-                onClick = onToggleExpose,
-                modifier = Modifier.testTag("place_expose_${p.id}"),
-            )
-        }
-        if (onRemove != null && !p.available) {
-            TextButton(
-                onClick = onRemove,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("place_remove_${p.id}"),
-            ) {
-                Text(stringResource(R.string.files_grant_remove), color = MaterialTheme.colorScheme.error)
-            }
-        } else if (onRemove != null) {
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.size(48.dp).testTag("place_remove_${p.id}"),
-            ) {
-                Icon(
-                    Icons.Filled.Close,
-                    stringResource(R.string.files_grant_remove),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        } else {
-            Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

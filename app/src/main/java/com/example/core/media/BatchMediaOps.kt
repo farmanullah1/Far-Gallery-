@@ -61,7 +61,7 @@ object BatchMediaOps {
     ): List<Uri> = withContext(Dispatchers.IO) {
         if (preset == QuickSharePreset.Original) return@withContext uris
         val dir = File(ctx.cacheDir, "stripped_shares").apply {
-            if (exists()) listFiles()?.forEach { it.delete() } else mkdirs()
+            if (exists()) ExifScrubber.pruneStaleShareFiles(this) else mkdirs()
         }
         val authority = "${ctx.packageName}.fileprovider"
         val resolver = ctx.contentResolver

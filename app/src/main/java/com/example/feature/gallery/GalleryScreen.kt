@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -78,7 +80,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -170,7 +174,7 @@ enum class LibraryZoom(val labelRes: Int) {
     All(R.string.zoom_all),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GalleryScreen(
     items: LazyPagingItems<GalleryItem>,
@@ -183,6 +187,7 @@ fun GalleryScreen(
     onRetry: () -> Unit,
     onRequestAccess: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedCountOverride: Int? = null,
     showTopBar: Boolean = true,
     initialColumns: Int = 3,
     access: Access = Access.Full,
@@ -209,14 +214,23 @@ fun GalleryScreen(
     var showColumnBadge by remember { mutableStateOf(false) }
     var filterDrawerOpen by remember { mutableStateOf(false) }
     var topBarHeightPx by remember { mutableIntStateOf(0) }
-    val selecting = selection.isNotEmpty()
+    val effectiveSelectedCount = selectedCountOverride ?: selection.size
+    val selecting = effectiveSelectedCount > 0
     val haptic = LocalHapticFeedback.current
     val hapticsOn = LocalHapticsEnabled.current
     val reduced = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val condensed by remember {
-        derivedStateOf { showTopBar && (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 72) }
+    var condensed by remember(showTopBar) { mutableStateOf(false) }
+    LaunchedEffect(gridState, showTopBar) {
+        if (!showTopBar) {
+            condensed = false
+        } else {
+            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                .collect { (idx, off) ->
+                    condensed = if (condensed) idx > 0 || off > 24 else idx > 0 || off > 96
+                }
+        }
     }
     val hasFilterStrip = onKindChange != null || onToggleFavoritesOnly != null || onSortChange != null
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -330,32 +344,48 @@ fun GalleryScreen(
                     ) { index ->
                         when (val item = items[index]) {
                             is GalleryItem.Header -> {
-                                val groupIds = remember(selecting, onToggleGroupSelect, items.itemCount, index, item.anchorId) {
-                                    if (!selecting || onToggleGroupSelect == null) {
-                                        emptySet()
-                                    } else {
-                                        buildSet {
-                                            var i = index + 1
-                                            while (i < items.itemCount) {
-                                                when (val next = items.peek(i)) {
-                                                    is GalleryItem.Header -> break
-                                                    is GalleryItem.Media -> add(next.id)
-                                                    null -> Unit
+                                val canSelectGroup = onToggleGroupSelect != null
+                                val allSelected = if (selecting && canSelectGroup) {
+                                    var anyMedia = false
+                                    var allIn = true
+                                    var i = index + 1
+                                    while (i < items.itemCount) {
+                                        when (val next = items.peek(i)) {
+                                            is GalleryItem.Header -> break
+                                            is GalleryItem.Media -> {
+                                                anyMedia = true
+                                                if (next.id !in selection) {
+                                                    allIn = false
+                                                    break
                                                 }
-                                                i++
                                             }
+                                            null -> Unit
                                         }
+                                        i++
                                     }
-                                }
-                                val allSelected = groupIds.isNotEmpty() && groupIds.all { it in selection }
+                                    anyMedia && allIn
+                                } else false
                                 DateHeader(
                                     h = item,
                                     selecting = selecting,
                                     allSelected = allSelected,
-                                    onToggleGroup = if (onToggleGroupSelect != null && groupIds.isNotEmpty()) {
+                                    onToggleGroup = if (canSelectGroup) {
                                         {
-                                            if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onToggleGroupSelect(groupIds)
+                                            val groupIds = buildSet {
+                                                var i = index + 1
+                                                while (i < items.itemCount) {
+                                                    when (val next = items.peek(i)) {
+                                                        is GalleryItem.Header -> break
+                                                        is GalleryItem.Media -> add(next.id)
+                                                        null -> Unit
+                                                    }
+                                                    i++
+                                                }
+                                            }
+                                            if (groupIds.isNotEmpty()) {
+                                                if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onToggleGroupSelect(groupIds)
+                                            }
                                         }
                                     } else null,
                                 )
@@ -399,7 +429,9 @@ fun GalleryScreen(
                                 )
                                 androidx.compose.material3.TextButton(
                                     onClick = { items.retry() },
-                                    modifier = Modifier.testTag("gallery_append_retry"),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("gallery_append_retry"),
                                 ) {
                                     Text(stringResource(R.string.action_retry))
                                 }
@@ -441,11 +473,11 @@ fun GalleryScreen(
                 glass = glass,
                 zoom = zoom,
                 onZoom = onZoomChange,
-                selectedCount = selection.size,
+                selectedCount = effectiveSelectedCount,
                 access = access,
                 activeKind = activeKind,
                 favoritesOnly = favoritesOnly,
-                condensed = condensed && selection.isEmpty(),
+                condensed = condensed && !selecting,
                 filterDrawerOpen = filterDrawerOpen,
                 onToggleFilterDrawer = { filterDrawerOpen = !filterDrawerOpen },
                 activeSort = activeSort,
@@ -482,6 +514,7 @@ fun GalleryScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryTopBar(
     glass: FarGlassState,
@@ -576,20 +609,27 @@ private fun LibraryTopBar(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (access != Access.Full) {
-                            Text(
-                                text = if (access == Access.Selected) stringResource(R.string.access_selected)
-                                else stringResource(R.string.access_none),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip, elevated = false)
-                                    .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+                            Box(
+                                Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable(onClick = onRequestAccess)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp)
                                     .testTag("access_status_chip"),
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (access == Access.Selected) stringResource(R.string.access_selected)
+                                    else stringResource(R.string.access_none),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip, elevated = false)
+                                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                )
+                            }
                         }
                         if (onCycleTheme != null) {
                             IconButton(
@@ -691,7 +731,7 @@ private fun LibraryTopBar(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (onKindChange != null) {
-                            item {
+                            item(key = "filter_all") {
                                 FarFilterPill(
                                     label = stringResource(R.string.zoom_all),
                                     selected = !favoritesOnly && activeKind == MediaKind.All,
@@ -702,7 +742,7 @@ private fun LibraryTopBar(
                                     modifier = Modifier.testTag("filter_all"),
                                 )
                             }
-                            item {
+                            item(key = "filter_photos") {
                                 FarFilterPill(
                                     label = stringResource(R.string.nav_photos),
                                     selected = !favoritesOnly && activeKind == MediaKind.Photos,
@@ -713,7 +753,7 @@ private fun LibraryTopBar(
                                     modifier = Modifier.testTag("filter_photos"),
                                 )
                             }
-                            item {
+                            item(key = "filter_videos") {
                                 FarFilterPill(
                                     label = stringResource(R.string.collection_videos),
                                     selected = !favoritesOnly && activeKind == MediaKind.Videos,
@@ -726,7 +766,7 @@ private fun LibraryTopBar(
                             }
                         }
                         if (onToggleFavoritesOnly != null) {
-                            item {
+                            item(key = "filter_favorites") {
                                 FarFilterPill(
                                     label = stringResource(R.string.collection_favorites),
                                     selected = favoritesOnly,
@@ -736,7 +776,7 @@ private fun LibraryTopBar(
                             }
                         }
                         if (hasAdvancedOptions) {
-                            item {
+                            item(key = "filter_drawer") {
                                 FarFilterPill(
                                     label = stringResource(R.string.filter_filters),
                                     selected = advancedActive,
@@ -777,7 +817,7 @@ private fun LibraryTopBar(
                                     SortKey.Name to R.string.sort_name,
                                     SortKey.Size to R.string.sort_size,
                                 )
-                                items(sorts.size) { idx ->
+                                items(sorts.size, key = { sorts[it].first.name }) { idx ->
                                     val (sk, labelRes) = sorts[idx]
                                     FarFilterPill(
                                         label = stringResource(labelRes),
@@ -788,22 +828,23 @@ private fun LibraryTopBar(
                                 }
                             }
                         }
-                        Row(
+                        FlowRow(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 stringResource(R.string.filter_density),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically),
                             )
                             listOf(2, 3, 4, 5).forEach { count ->
                                 FarFilterPill(
                                     label = "${count}×",
                                     selected = columns == count,
                                     onClick = { onColumnsChange(count) },
-                                    modifier = Modifier.testTag("gallery_cols_$count"),
+                                    modifier = Modifier.align(Alignment.CenterVertically).testTag("gallery_cols_$count"),
                                 )
                             }
                         }
@@ -1056,15 +1097,21 @@ private fun MediaTile(
         }
         if (!item.available) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
         if (isFavorite) {
-            Icon(
-                Icons.Filled.Favorite,
-                null,
+            Box(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(6.dp)
-                    .size(14.dp),
-                tint = Color.White,
-            )
+                    .padding(5.dp)
+                    .size(22.dp)
+                    .background(Color.Black.copy(alpha = 0.42f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Favorite,
+                    null,
+                    Modifier.size(13.dp),
+                    tint = Color.White,
+                )
+            }
         }
         if (item.isVideo) {
             Row(
@@ -1116,23 +1163,27 @@ private fun SkeletonGrid(columns: Int, topInset: androidx.compose.ui.unit.Dp) {
  * Two-finger pinch changes column count without stealing one-finger scrolling.
  * Observes on the Initial pass and consumes only while two pointers are down.
  */
-private fun Modifier.pinchToChangeColumns(onStep: (Int) -> Unit): Modifier = pointerInput(Unit) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var accumulated = 1f
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (event.changes.count { it.pressed } >= 2) {
-                accumulated *= event.calculateZoom()
-                event.changes.forEach { it.consume() }
-                if (accumulated > 1.3f) {
-                    onStep(-1)
-                    accumulated = 1f
-                } else if (accumulated < 0.77f) {
-                    onStep(+1)
-                    accumulated = 1f
+@Composable
+private fun Modifier.pinchToChangeColumns(onStep: (Int) -> Unit): Modifier {
+    val currentOnStep by rememberUpdatedState(onStep)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var accumulated = 1f
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } >= 2) {
+                    accumulated *= event.calculateZoom()
+                    event.changes.forEach { it.consume() }
+                    if (accumulated > 1.3f) {
+                        currentOnStep(-1)
+                        accumulated = 1f
+                    } else if (accumulated < 0.77f) {
+                        currentOnStep(+1)
+                        accumulated = 1f
+                    }
                 }
-            }
-        } while (event.changes.any { it.pressed })
+            } while (event.changes.any { it.pressed })
+        }
     }
 }

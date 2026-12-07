@@ -119,13 +119,28 @@ object ExifScrubber {
         }.getOrNull()
     }
 
+    private const val SHARE_CACHE_MAX_AGE_MS = 10L * 60L * 1000L
+
+    internal fun pruneStaleShareFiles(
+        dir: File,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = SHARE_CACHE_MAX_AGE_MS,
+    ) {
+        val cutoff = nowMs - maxAgeMs.coerceAtLeast(0L)
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
     /**
      * Re-encodes image(s) without GPS, camera, timestamp, or embedded EXIF thumbnails for clean sharing.
      * Videos or unreadable items fall back to their original URI.
      */
     suspend fun createStrippedShareCopies(ctx: Context, uris: List<Uri>): List<Uri> = withContext(Dispatchers.IO) {
         val dir = File(ctx.cacheDir, "stripped_shares").apply {
-            if (exists()) listFiles()?.forEach { it.delete() } else mkdirs()
+            if (exists()) pruneStaleShareFiles(this) else mkdirs()
         }
         val authority = "${ctx.packageName}.fileprovider"
         uris.mapIndexed { idx, uri ->

@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -309,15 +311,17 @@ fun OperationsScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Row(
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             if (isActive && isTransfer) {
                                 TextButton(
                                     onClick = { onCancelTransfer(op.id) },
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                ) { Text(stringResource(R.string.operations_cancel_transfer)) }
+                                ) { Text(stringResource(R.string.operations_cancel_transfer), maxLines = 1, softWrap = false) }
                             }
                             if (needsAttention) {
                                 TextButton(
@@ -325,21 +329,21 @@ fun OperationsScreen(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("operation_retry_${op.id}"),
-                                ) { Text(stringResource(R.string.operations_details_retry)) }
+                                ) { Text(stringResource(R.string.operations_details_retry), maxLines = 1, softWrap = false) }
                             } else if (op.type == FarGalleryIntegrationContract.OP_TYPE_VAULT_HIDE) {
                                 TextButton(
                                     onClick = { onInspectOperation(op) },
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
                                         .testTag("operation_details_${op.id}"),
-                                ) { Text(stringResource(R.string.transfer_details)) }
+                                ) { Text(stringResource(R.string.transfer_details), maxLines = 1, softWrap = false) }
                             }
                             TextButton(
                                 onClick = { onDismissOperation(op.id) },
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 48.dp)
                                     .testTag("operation_dismiss_${op.id}"),
-                            ) { Text(stringResource(R.string.action_dismiss)) }
+                            ) { Text(stringResource(R.string.action_dismiss), maxLines = 1, softWrap = false) }
                         }
                     }
                 }

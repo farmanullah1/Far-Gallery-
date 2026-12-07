@@ -14,6 +14,7 @@ import android.provider.Settings
 import androidx.core.content.IntentCompat
 import com.example.core.common.FarResult
 import com.example.core.common.farCatching
+import com.example.core.common.openOutputStreamResilient
 import java.io.FileNotFoundException
 
 /** What an incoming Intent is asking Far Gallery to do. Classification does NO I/O. */
@@ -117,7 +118,7 @@ object IntentResults {
             if (request.output != saved) {
                 val input = r.openInputStream(saved) ?: throw FileNotFoundException("captured stream missing")
                 input.use { src ->
-                    val target = r.openOutputStream(request.output, "w") ?: throw FileNotFoundException("output stream missing")
+                    val target = r.openOutputStreamResilient(request.output) ?: throw FileNotFoundException("output stream missing")
                     target.use { dst -> src.copyTo(dst) }
                 }
                 runCatching { r.delete(saved, null, null) }

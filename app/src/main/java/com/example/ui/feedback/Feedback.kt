@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +21,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
@@ -166,6 +170,7 @@ fun FarErrorBoundary(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ErrorCard(error: ErrorInfo, modifier: Modifier = Modifier) {
     val semantic = LocalSemanticColors.current
@@ -178,6 +183,7 @@ fun ErrorCard(error: ErrorInfo, modifier: Modifier = Modifier) {
                 .padding(horizontal = 24.dp, vertical = 16.dp)
                 .glass(glass, RoundedCornerShape(24.dp), GlassKind.Sheet)
                 .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(24.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -205,16 +211,20 @@ fun ErrorCard(error: ErrorInfo, modifier: Modifier = Modifier) {
                 )
             }
             if (error.actions.isNotEmpty()) {
-                Row(
-                    Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     error.actions.forEach { a ->
                         if (a.primary) {
-                            Button(onClick = a.onClick, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(a.label) }
+                            Button(onClick = a.onClick, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         } else {
-                            TextButton(onClick = a.onClick, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(a.label) }
+                            TextButton(onClick = a.onClick, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                                Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
