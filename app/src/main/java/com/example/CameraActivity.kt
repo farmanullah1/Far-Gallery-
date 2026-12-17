@@ -187,6 +187,7 @@ fun CameraHost(
     val caps by vm.caps.collectAsState()
     var scanToast by remember { mutableStateOf<String?>(null) }
     var exportingPdf by remember { mutableStateOf(false) }
+    var scanAdjustBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(scanToast) {
         if (scanToast != null) {
@@ -310,6 +311,31 @@ fun CameraHost(
             launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
         },
         onPreviewBound = vm::onPreviewBound,
+        onToggleHistogram = vm::toggleHistogram,
+        onCycleAspect = vm::cycleAspect,
+        scanAdjustBusy = scanAdjustBusy,
+        onDismissScanAdjustment = vm::dismissScanAdjustment,
+        onApplyScanAdjustment = { srcUriStr, corners, filter ->
+            val parsed = safeParseMediaUri(srcUriStr)
+            if (parsed != null && !scanAdjustBusy) {
+                scanAdjustBusy = true
+                scope.launch {
+                    when (val res = com.example.feature.camera.DocPerspectiveEngine.processAndSaveScan(ctx, parsed, corners, filter)) {
+                        is FarResult.Ok -> {
+                            vm.applyScanAdjustment(srcUriStr, res.value)
+                            scanToast = ctx.getString(R.string.doc_scan_applied_toast)
+                            onScanPdfSaved?.invoke(res.value)
+                        }
+                        is FarResult.Err -> {
+                            LocalDiagnostics.recordEvent(ctx, res.error.code, "camera_scan_warp", res.error.userTitle())
+                            vm.dismissScanAdjustment()
+                            scanToast = res.error.userTitle()
+                        }
+                    }
+                    scanAdjustBusy = false
+                }
+            }
+        },
         lastThumbnail = { uri -> AsyncImage(uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) },
     )
 }

@@ -55,8 +55,53 @@ data class QuickExifInfo(
     }
 }
 
+data class ShareMetadataDiff(
+    val imageCount: Int,
+    val gpsCount: Int,
+    val cameraCount: Int,
+    val dateCount: Int,
+) {
+    val hasAnySensitiveTags: Boolean
+        get() = gpsCount > 0 || cameraCount > 0 || dateCount > 0
+}
+
 object ExifScrubber {
     private val exifCache = android.util.LruCache<String, QuickExifInfo>(64)
+
+    suspend fun inspectShareDiff(resolver: ContentResolver, uris: List<Uri>): ShareMetadataDiff = withContext(Dispatchers.IO) {
+        var imageCount = 0
+        var gpsCount = 0
+        var cameraCount = 0
+        var dateCount = 0
+        for (uri in uris.take(24)) {
+            val mime = resolver.getType(uri).orEmpty()
+            if (mime.isNotEmpty() && !mime.startsWith("image/")) continue
+            runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    imageCount++
+                    val exif = ExifInterface(stream)
+                    val latLon = FloatArray(2)
+                    @Suppress("DEPRECATION")
+                    val hasGps = exif.getLatLong(latLon) ||
+                        (exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE) != null &&
+                            exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE) != null)
+                    if (hasGps) gpsCount++
+                    val make = exif.getAttribute(ExifInterface.TAG_MAKE)
+                    val model = exif.getAttribute(ExifInterface.TAG_MODEL)
+                    if (!make.isNullOrBlank() || !model.isNullOrBlank()) cameraCount++
+                    val dateOrig = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    val dateMod = exif.getAttribute(ExifInterface.TAG_DATETIME)
+                    if (!dateOrig.isNullOrBlank() || !dateMod.isNullOrBlank()) dateCount++
+                }
+            }
+        }
+        ShareMetadataDiff(
+            imageCount = imageCount,
+            gpsCount = gpsCount,
+            cameraCount = cameraCount,
+            dateCount = dateCount,
+        )
+    }
 
     fun clearCache() {
         synchronized(exifCache) { exifCache.evictAll() }

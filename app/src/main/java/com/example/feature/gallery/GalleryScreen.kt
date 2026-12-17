@@ -209,6 +209,7 @@ fun GalleryScreen(
     subNav: (@Composable () -> Unit)? = null,
     mediaTileModifier: @Composable (GalleryItem.Media) -> Modifier = { Modifier },
     gridState: LazyGridState = rememberLazyGridState(),
+    onLockNow: (() -> Unit)? = null,
 ) {
     var columns by remember(initialColumns) { mutableIntStateOf(initialColumns.coerceIn(2, 6)) }
     var showColumnBadge by remember { mutableStateOf(false) }
@@ -230,6 +231,30 @@ fun GalleryScreen(
                 .collect { (idx, off) ->
                     condensed = if (condensed) idx > 0 || off > 24 else idx > 0 || off > 96
                 }
+        }
+    }
+    val stickyDateLabel by remember(gridState, items, showTopBar, activeSort) {
+        derivedStateOf {
+            if (!showTopBar || activeSort == SortKey.Name || activeSort == SortKey.Size) return@derivedStateOf null
+            val total = items.itemCount
+            if (total == 0) return@derivedStateOf null
+            val firstIdx = gridState.firstVisibleItemIndex.coerceIn(0, total - 1)
+            if (firstIdx == 0 && gridState.firstVisibleItemScrollOffset < 80) return@derivedStateOf null
+            var found: String? = null
+            for (i in firstIdx downTo (firstIdx - 48).coerceAtLeast(0)) {
+                when (val entry = items.peek(i)) {
+                    is GalleryItem.Header -> {
+                        found = entry.title
+                        break
+                    }
+                    is GalleryItem.Media -> if (found == null && entry.takenMs > 0L) {
+                        found = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+                            .format(Instant.ofEpochMilli(entry.takenMs).atZone(ZoneId.systemDefault()))
+                    }
+                    null -> Unit
+                }
+            }
+            found
         }
     }
     val hasFilterStrip = onKindChange != null || onToggleFavoritesOnly != null || onSortChange != null
@@ -310,6 +335,7 @@ fun GalleryScreen(
                     stringResource(R.string.gallery_empty_with_access)
                 },
                 primary = if (access != Access.Full) ErrorAction(stringResource(R.string.gallery_review_access), true, onRequestAccess) else null,
+                illustrationRes = R.drawable.img_empty_gallery,
             )
             else -> Box(
                 Modifier
@@ -450,6 +476,30 @@ fun GalleryScreen(
                 )
 
                 AnimatedVisibility(
+                    visible = stickyDateLabel != null && !selecting && !showColumnBadge,
+                    enter = fadeIn(FarMotion.effects(reduced)),
+                    exit = fadeOut(FarMotion.effects(reduced)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = FarSpacing.screenPadding, top = topInset + 6.dp),
+                ) {
+                    stickyDateLabel?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip)
+                                .border(0.75.dp, LocalSemanticColors.current.cardBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("gallery_sticky_chronology_pill"),
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
                     visible = showColumnBadge,
                     enter = fadeIn(FarMotion.effects(reduced)) + scaleIn(initialScale = 0.85f),
                     exit = fadeOut(FarMotion.effects(reduced)) + scaleOut(targetScale = 0.85f),
@@ -506,6 +556,7 @@ fun GalleryScreen(
                 },
                 subNav = subNav,
                 onScrollTop = { scope.launch { gridState.animateScrollToItem(0) } },
+                onLockNow = onLockNow,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .onSizeChanged { topBarHeightPx = it.height },
@@ -542,6 +593,7 @@ private fun LibraryTopBar(
     onHideInVault: (() -> Unit)? = null,
     subNav: (@Composable () -> Unit)?,
     onScrollTop: () -> Unit,
+    onLockNow: (() -> Unit)? = null,
     modifier: Modifier,
 ) {
     val reduced = LocalReducedMotion.current
@@ -628,6 +680,22 @@ private fun LibraryTopBar(
                                         .glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip, elevated = false)
                                         .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                        if (onLockNow != null) {
+                            IconButton(
+                                onClick = onLockNow,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .glass(glass, CircleShape, GlassKind.Chip)
+                                    .border(0.75.dp, semantic.cardBorder, CircleShape)
+                                    .testTag("quick_lock_now_button"),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    stringResource(R.string.cd_lock_now),
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }

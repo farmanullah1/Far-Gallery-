@@ -21,6 +21,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.MeteringPoint
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
@@ -101,6 +102,13 @@ class FarCameraManager(private val context: Context) {
     private var qrScanner: BarcodeScanner? = null
     @Volatile
     private var qrEpoch: Long = 0L
+    @Volatile
+    private var qrActive: Boolean = false
+    @Volatile
+    private var lumaActive: Boolean = false
+    private var qrCallback: ((String) -> Unit)? = null
+    private var lumaCallback: ((List<Float>) -> Unit)? = null
+    private var lastLumaSampleMs: Long = 0L
     private val mainExecutor get() = ContextCompat.getMainExecutor(context)
 
     suspend fun capabilities(): CameraCapabilities? = runCatching {
@@ -160,14 +168,16 @@ class FarCameraManager(private val context: Context) {
     var mirrorFrontCamera: Boolean = true
 
     fun setMode(mode: CameraMode) {
-        qrEpoch++
-        runCatching { controller.clearImageAnalysisAnalyzer() }
-        runCatching { qrScanner?.close() }
-        qrScanner = null
-        controller.setEnabledUseCases(
-            if (mode == CameraMode.Video) CameraController.VIDEO_CAPTURE
-            else CameraController.IMAGE_CAPTURE
-        )
+        if (mode == CameraMode.Video) {
+            qrActive = false
+            lumaActive = false
+            qrCallback = null
+            lumaCallback = null
+        } else {
+            qrActive = false
+            qrCallback = null
+        }
+        syncAnalyzer(mode)
     }
 
     fun setZoom(ratio: Float) {
@@ -280,12 +290,25 @@ class FarCameraManager(private val context: Context) {
     }
 
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
-    fun enableQr(onFound: (String) -> Unit) {
+    private fun syncAnalyzer(mode: CameraMode) {
         val myEpoch = ++qrEpoch
-        runCatching { MlKitContext.initializeIfNeeded(context.applicationContext) }
         runCatching { controller.clearImageAnalysisAnalyzer() }
-        runCatching { qrScanner?.close() }
-        val scanner = BarcodeScanning.getClient().also { qrScanner = it }
+        if (!qrActive) {
+            runCatching { qrScanner?.close() }
+            qrScanner = null
+        }
+        if (mode == CameraMode.Video || (!qrActive && !lumaActive)) {
+            controller.setEnabledUseCases(
+                if (mode == CameraMode.Video) CameraController.VIDEO_CAPTURE
+                else CameraController.IMAGE_CAPTURE
+            )
+            return
+        }
+        val scanner = if (qrActive) {
+            runCatching { MlKitContext.initializeIfNeeded(context.applicationContext) }
+            qrScanner ?: BarcodeScanning.getClient().also { qrScanner = it }
+        } else null
+
         controller.setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
         controller.setImageAnalysisBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
         controller.setImageAnalysisAnalyzer(mainExecutor) { proxy ->
@@ -293,36 +316,95 @@ class FarCameraManager(private val context: Context) {
                 proxy.close()
                 return@setImageAnalysisAnalyzer
             }
-            val media = proxy.image
-            if (media == null) {
-                proxy.close()
-                return@setImageAnalysisAnalyzer
-            }
-            val started = runCatching {
-                scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
-                    .addOnSuccessListener { list ->
-                        if (qrEpoch == myEpoch) {
-                            list.firstOrNull()?.rawValue?.let(onFound)
-                        }
+            if (lumaActive) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastLumaSampleMs >= 140L) {
+                    lastLumaSampleMs = now
+                    val bins = extractLumaBins(proxy, 32)
+                    if (bins.isNotEmpty()) {
+                        lumaCallback?.invoke(bins)
                     }
-                    .addOnCompleteListener { proxy.close() }
-            }.isSuccess
-            if (!started) {
+                }
+            }
+            if (qrActive && scanner != null) {
+                val media = proxy.image
+                if (media == null) {
+                    proxy.close()
+                    return@setImageAnalysisAnalyzer
+                }
+                val started = runCatching {
+                    scanner.process(InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees))
+                        .addOnSuccessListener { list ->
+                            if (qrEpoch == myEpoch && qrActive) {
+                                list.firstOrNull()?.rawValue?.let { qrCallback?.invoke(it) }
+                            }
+                        }
+                        .addOnCompleteListener { proxy.close() }
+                }.isSuccess
+                if (!started) {
+                    proxy.close()
+                }
+            } else {
                 proxy.close()
             }
         }
     }
 
+    fun enableQr(mode: CameraMode = CameraMode.Photo, onFound: (String) -> Unit) {
+        qrActive = true
+        qrCallback = onFound
+        syncAnalyzer(mode)
+    }
+
     fun disableQr(mode: CameraMode) {
-        qrEpoch++
-        runCatching { controller.clearImageAnalysisAnalyzer() }
-        runCatching { qrScanner?.close() }
-        qrScanner = null
-        setMode(mode)
+        qrActive = false
+        qrCallback = null
+        syncAnalyzer(mode)
+    }
+
+    fun setHistogramEnabled(enabled: Boolean, mode: CameraMode, onBins: (List<Float>) -> Unit) {
+        lumaActive = enabled && mode != CameraMode.Video
+        lumaCallback = if (lumaActive) onBins else null
+        syncAnalyzer(mode)
+    }
+
+    private fun extractLumaBins(proxy: ImageProxy, binCount: Int): List<Float> {
+        val plane = proxy.planes.firstOrNull() ?: return emptyList()
+        val buf = plane.buffer
+        val w = proxy.width
+        val h = proxy.height
+        if (w <= 0 || h <= 0) return emptyList()
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        val counts = IntArray(binCount)
+        val stepY = (h / 24).coerceAtLeast(4)
+        val stepX = (w / 24).coerceAtLeast(4)
+        var maxCount = 1
+        var y = 0
+        while (y < h) {
+            val rowOff = y * rowStride
+            var x = 0
+            while (x < w) {
+                val idx = rowOff + x * pixelStride
+                if (idx >= 0 && idx < buf.limit()) {
+                    val luma = buf.get(idx).toInt() and 0xFF
+                    val bin = ((luma * binCount) / 256).coerceIn(0, binCount - 1)
+                    val c = ++counts[bin]
+                    if (c > maxCount) maxCount = c
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return List(binCount) { i -> (counts[i].toFloat() / maxCount).coerceIn(0f, 1f) }
     }
 
     fun unbind() {
         qrEpoch++
+        qrActive = false
+        lumaActive = false
+        qrCallback = null
+        lumaCallback = null
         runCatching { recording?.stop() }
         recording = null
         runCatching { controller.enableTorch(false) }
@@ -526,11 +608,65 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(aeAfLocked = false) }
     }
 
+    fun toggleHistogram() {
+        val cur = _state.value
+        if (cur.mode == CameraMode.Video) return
+        val next = !cur.histogramEnabled
+        runCatching {
+            manager.setHistogramEnabled(next, cur.mode) { bins ->
+                _state.update { it.copy(lumaBins = bins) }
+            }
+        }.onFailure {
+            _state.update { it.copy(histogramEnabled = false, lumaBins = emptyList()) }
+            return
+        }
+        _state.update { it.copy(histogramEnabled = next, lumaBins = if (next) it.lumaBins else emptyList()) }
+    }
+
+    fun cycleAspect() {
+        val cur = _state.value
+        when {
+            cur.mode == CameraMode.Square -> {
+                _state.update { it.copy(aspectWide169 = false) }
+                setMode(CameraMode.Photo)
+            }
+            cur.aspectWide169 -> {
+                _state.update { it.copy(aspectWide169 = false) }
+                setMode(CameraMode.Square)
+            }
+            else -> {
+                _state.update { it.copy(aspectWide169 = true) }
+            }
+        }
+    }
+
+    fun requestAdjustScanPage(uriStr: String) {
+        _state.update { it.copy(pendingScanAdjustUri = uriStr) }
+    }
+
+    fun applyScanAdjustment(sourceUriStr: String, processedUri: Uri) {
+        val processedStr = processedUri.toString()
+        _state.update { s ->
+            val replaced = s.scanPages.map { if (it == sourceUriStr) processedStr else it }
+            val updatedPages = if (replaced == s.scanPages && sourceUriStr !in s.scanPages) s.scanPages + processedStr else replaced
+            s.copy(
+                scanPages = updatedPages,
+                lastCaptureUri = if (s.lastCaptureUri == sourceUriStr || s.lastCaptureUri == null) processedStr else s.lastCaptureUri,
+                lastCaptureWasScan = true,
+                pendingScanAdjustUri = null,
+            )
+        }
+    }
+
+    fun dismissScanAdjustment() {
+        _state.update { it.copy(pendingScanAdjustUri = null) }
+    }
+
     fun toggleQr() {
         val next = !_state.value.qrEnabled
         val res = runCatching {
             if (next) {
-                manager.enableQr { code -> _state.update { it.copy(qrResult = code) } }
+                manager.enableQr(_state.value.mode) { code -> _state.update { it.copy(qrResult = code) } }
             } else {
                 manager.disableQr(_state.value.mode)
             }
@@ -578,6 +714,8 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 mode = m,
                 qrEnabled = false,
+                histogramEnabled = if (m == CameraMode.Video) false else it.histogramEnabled,
+                lumaBins = if (m == CameraMode.Video) emptyList() else it.lumaBins,
                 burstMode = if (m == CameraMode.Photo || m == CameraMode.Square) it.burstMode else false,
             )
         }
@@ -722,6 +860,7 @@ class CameraViewModel(app: Application) : AndroidViewModel(app) {
                             lastCaptureIsVideo = false,
                             scanPages = applyScanCapture(s.scanPages, uriStr, s.retakeScanIndex),
                             retakeScanIndex = null,
+                            pendingScanAdjustUri = uriStr,
                         )
                     } else {
                         s.copy(

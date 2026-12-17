@@ -16,9 +16,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -27,6 +29,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -42,6 +47,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +56,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BurstMode
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContactPage
@@ -100,10 +107,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,18 +131,23 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.app.copyPlainTextToClipboard
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.safeParseMediaUri
+import com.example.ui.components.FarFilterPill
 import com.example.ui.feedback.ErrorAction
 import com.example.ui.feedback.ErrorCard
 import com.example.ui.feedback.ErrorInfo
 import com.example.ui.theme.FarPalette
 import com.example.ui.theme.MonoFont
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 enum class CameraMode(val label: String, val labelRes: Int) {
@@ -204,6 +220,10 @@ data class CameraUiState(
     val lastCaptureIsVideo: Boolean = false,
     val scanPages: List<String> = emptyList(),
     val retakeScanIndex: Int? = null,
+    val histogramEnabled: Boolean = false,
+    val lumaBins: List<Float> = emptyList(),
+    val aspectWide169: Boolean = false,
+    val pendingScanAdjustUri: String? = null,
 )
 
 @Composable
@@ -242,6 +262,11 @@ fun CameraScreen(
     onClearScanPages: () -> Unit = {},
     onExportScanPagesPdf: ((List<String>) -> Unit)? = null,
     onPreviewBound: () -> Unit = {},
+    onToggleHistogram: () -> Unit = {},
+    onCycleAspect: () -> Unit = {},
+    onApplyScanAdjustment: ((sourceUri: String, corners: QuadCorners, filter: DocScanFilter) -> Unit)? = null,
+    onDismissScanAdjustment: () -> Unit = {},
+    scanAdjustBusy: Boolean = false,
 ) {
     if (!state.permissionGranted) {
         Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -287,10 +312,10 @@ fun CameraScreen(
 
     BoxWithConstraints(modifier.fillMaxSize().background(Color.Black)) {
         val squareSide = minOf(maxWidth, (maxHeight - topClearance - bottomClearance).coerceAtLeast(180.dp))
-        val viewfinder = if (state.mode == CameraMode.Square) {
-            Modifier.align(Alignment.TopCenter).padding(top = topClearance).size(squareSide)
-        } else {
-            Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance)
+        val viewfinder = when {
+            state.mode == CameraMode.Square -> Modifier.align(Alignment.TopCenter).padding(top = topClearance).size(squareSide)
+            state.aspectWide169 -> Modifier.fillMaxSize().padding(top = statusTop + 56.dp, bottom = navBottom + 168.dp)
+            else -> Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance)
         }
 
         val currentZoom by rememberUpdatedState(state.zoom)
@@ -321,11 +346,19 @@ fun CameraScreen(
                     )
                 },
         )
-        if (state.gridOn || state.levelEnabled || state.mode == CameraMode.Scan) {
+        if (state.gridOn || state.levelEnabled || state.mode == CameraMode.Scan || (state.histogramEnabled && state.mode != CameraMode.Video)) {
             Box(viewfinder) {
                 if (state.gridOn) GridOverlay()
                 if (state.levelEnabled) LevelIndicator()
                 if (state.mode == CameraMode.Scan) ScanFrameOverlay()
+                if (state.histogramEnabled && state.mode != CameraMode.Video) {
+                    LumaHistogramBadge(
+                        bins = state.lumaBins,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                    )
+                }
             }
         }
         FocusIndicator(
@@ -468,11 +501,14 @@ fun CameraScreen(
                             icon = Icons.Filled.Timer,
                         )
                         OptionChip(
-                            label = if (state.mode == CameraMode.Square) "1:1" else "4:3",
-                            active = state.mode == CameraMode.Square,
-                            onClick = {
-                                onMode(if (state.mode == CameraMode.Square) CameraMode.Photo else CameraMode.Square)
+                            label = when {
+                                state.mode == CameraMode.Square -> stringResource(R.string.camera_aspect_1_1)
+                                state.aspectWide169 -> stringResource(R.string.camera_aspect_16_9)
+                                else -> stringResource(R.string.camera_aspect_4_3)
                             },
+                            active = state.mode == CameraMode.Square || state.aspectWide169,
+                            onClick = onCycleAspect,
+                            modifier = Modifier.testTag("camera_aspect_chip"),
                         )
                         OptionChip(
                             label = "EV ${"%+.1f".format(state.exposureEv)}",
@@ -492,6 +528,15 @@ fun CameraScreen(
                             icon = Icons.Filled.ScreenRotation,
                             modifier = Modifier.testTag("camera_level_chip"),
                         )
+                        if (state.mode != CameraMode.Video) {
+                            OptionChip(
+                                label = stringResource(R.string.camera_histogram),
+                                active = state.histogramEnabled,
+                                onClick = onToggleHistogram,
+                                icon = Icons.Filled.BarChart,
+                                modifier = Modifier.testTag("camera_histogram_chip"),
+                            )
+                        }
                         if (state.mode == CameraMode.Photo || state.mode == CameraMode.Square) {
                             OptionChip(
                                 label = stringResource(R.string.camera_burst),
@@ -823,6 +868,230 @@ fun CameraScreen(
                 },
                 onDismiss = { showScanStack = false },
             )
+        }
+
+        state.pendingScanAdjustUri?.let { pendingUri ->
+            if (onApplyScanAdjustment != null) {
+                DocScanAdjustDialog(
+                    sourceUri = pendingUri,
+                    busy = scanAdjustBusy,
+                    onApply = { corners, filter -> onApplyScanAdjustment(pendingUri, corners, filter) },
+                    onKeepRaw = onDismissScanAdjustment,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LumaHistogramBadge(
+    bins: List<Float>,
+    modifier: Modifier = Modifier,
+) {
+    val desc = stringResource(R.string.cd_luma_histogram)
+    Canvas(
+        modifier
+            .size(width = 104.dp, height = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.56f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp)
+            .semantics { contentDescription = desc }
+            .testTag("camera_luma_histogram"),
+    ) {
+        if (bins.isEmpty()) return@Canvas
+        val count = bins.size.coerceAtLeast(1)
+        val barW = size.width / count
+        bins.forEachIndexed { idx, value ->
+            val v = value.coerceIn(0.05f, 1f)
+            val barH = size.height * v
+            drawRect(
+                color = Color.White.copy(alpha = 0.85f),
+                topLeft = Offset(idx * barW + 0.5f, size.height - barH),
+                size = Size((barW - 1f).coerceAtLeast(1f), barH),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DocScanAdjustDialog(
+    sourceUri: String,
+    busy: Boolean,
+    onApply: (QuadCorners, DocScanFilter) -> Unit,
+    onKeepRaw: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    var previewBmp by remember(sourceUri) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var corners by remember(sourceUri) { mutableStateOf(QuadCorners.DEFAULT) }
+    var filter by remember(sourceUri) { mutableStateOf(DocScanFilter.Enhanced) }
+
+    LaunchedEffect(sourceUri) {
+        val parsed = safeParseMediaUri(sourceUri) ?: return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { DocPerspectiveEngine.decodeBounded(ctx.contentResolver, parsed, 1080) }.getOrNull()
+        }
+        if (loaded != null) {
+            previewBmp = loaded
+            corners = withContext(Dispatchers.Default) {
+                DocPerspectiveEngine.detectDefaultCorners(loaded)
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!busy) onKeepRaw() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0E1016))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+                .testTag("doc_scan_adjust_dialog"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.doc_scan_adjust_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { corners = QuadCorners.DEFAULT },
+                    enabled = !busy,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(stringResource(R.string.doc_scan_reset_corners), color = FarPalette.CameraYellow)
+                }
+            }
+            Text(
+                stringResource(R.string.doc_scan_adjust_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.78f),
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = previewBmp
+                if (bmp != null) {
+                    val imgAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1)).coerceIn(0.3f, 3f)
+                    BoxWithConstraints(
+                        Modifier
+                            .aspectRatio(imgAspect)
+                            .fillMaxSize(),
+                    ) {
+                        val density = LocalDensity.current
+                        val wPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+                        val hPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = stringResource(R.string.doc_scan_adjust_title),
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Canvas(Modifier.fillMaxSize()) {
+                            val tl = Offset(corners.topLeft.x * size.width, corners.topLeft.y * size.height)
+                            val tr = Offset(corners.topRight.x * size.width, corners.topRight.y * size.height)
+                            val br = Offset(corners.bottomRight.x * size.width, corners.bottomRight.y * size.height)
+                            val bl = Offset(corners.bottomLeft.x * size.width, corners.bottomLeft.y * size.height)
+                            val poly = Path().apply {
+                                moveTo(tl.x, tl.y)
+                                lineTo(tr.x, tr.y)
+                                lineTo(br.x, br.y)
+                                lineTo(bl.x, bl.y)
+                                close()
+                            }
+                            drawPath(poly, FarPalette.CameraYellow, style = Stroke(width = 2.5.dp.toPx()))
+                        }
+                        val handleSpecs = listOf(
+                            Triple("tl", corners.topLeft) { delta: Offset ->
+                                corners = corners.copy(topLeft = corners.topLeft + delta).clamped()
+                            },
+                            Triple("tr", corners.topRight) { delta: Offset ->
+                                corners = corners.copy(topRight = corners.topRight + delta).clamped()
+                            },
+                            Triple("br", corners.bottomRight) { delta: Offset ->
+                                corners = corners.copy(bottomRight = corners.bottomRight + delta).clamped()
+                            },
+                            Triple("bl", corners.bottomLeft) { delta: Offset ->
+                                corners = corners.copy(bottomLeft = corners.bottomLeft + delta).clamped()
+                            },
+                        )
+                        val handleHalfPx = with(density) { 24.dp.toPx() }
+                        handleSpecs.forEach { (id, pt, onDelta) ->
+                            Box(
+                                Modifier
+                                    .offset {
+                                        IntOffset(
+                                            (pt.x * wPx - handleHalfPx).roundToInt(),
+                                            (pt.y * hPx - handleHalfPx).roundToInt(),
+                                        )
+                                    }
+                                    .size(48.dp)
+                                    .pointerInput(id, wPx, hPx) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            onDelta(Offset(drag.x / wPx, drag.y / hPx))
+                                        }
+                                    }
+                                    .testTag("doc_corner_$id"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(FarPalette.CameraYellow)
+                                        .border(2.dp, Color.Black, CircleShape),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DocScanFilter.entries.forEach { f ->
+                    FarFilterPill(
+                        label = stringResource(f.labelRes),
+                        selected = filter == f,
+                        onClick = { if (!busy) filter = f },
+                        modifier = Modifier.testTag("doc_scan_filter_${f.name.lowercase()}"),
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onKeepRaw,
+                    enabled = !busy,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("doc_scan_keep_raw_button"),
+                ) {
+                    Text(stringResource(R.string.doc_scan_keep_raw), color = Color.White)
+                }
+                Button(
+                    onClick = { onApply(corners, filter) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("doc_scan_apply_button"),
+                ) {
+                    Text(stringResource(R.string.doc_scan_apply))
+                }
+            }
         }
     }
 }

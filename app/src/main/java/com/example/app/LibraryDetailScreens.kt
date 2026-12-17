@@ -44,11 +44,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,13 +81,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.common.AppLockAuthenticator
 import com.example.core.common.FarResult
 import com.example.core.common.LocalDiagnostics
 import com.example.core.common.safeParseMediaUri
@@ -115,6 +121,7 @@ import com.example.ui.glass.GlassKind
 import com.example.ui.glass.editorialBackdrop
 import com.example.ui.glass.glass
 import com.example.ui.glass.rememberGlass
+import com.example.ui.theme.FarIcons
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
@@ -589,9 +596,35 @@ fun ExcludedFoldersScreen(
     onUpdateRule: (path: String, hidden: Boolean, excludedFromTimeline: Boolean, excludedFromOcr: Boolean) -> Unit = { _, _, _, _ -> },
     onToggleExclude: (String, Boolean) -> Unit,
     onBack: () -> Unit,
+    requireLockAuth: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
     val glass = rememberGlass()
+    val ctx = LocalContext.current
+    var unlocked by rememberSaveable(requireLockAuth) { mutableStateOf(!requireLockAuth) }
+    var gateError by remember { mutableStateOf<String?>(null) }
+    val promptUnlock = {
+        val host = ctx.findActivity() as? FragmentActivity
+        if (host == null) {
+            gateError = ctx.getString(R.string.app_lock_unavailable)
+        } else {
+            AppLockAuthenticator.authenticate(
+                activity = host,
+                title = ctx.getString(R.string.excluded_lock_title),
+                subtitle = ctx.getString(R.string.excluded_lock_body),
+                onSuccess = {
+                    gateError = null
+                    unlocked = true
+                },
+                onError = { _, msg, _ -> gateError = msg },
+            )
+        }
+    }
+    LaunchedEffect(requireLockAuth) {
+        if (requireLockAuth && !unlocked) {
+            promptUnlock()
+        }
+    }
     val ruleByPath = remember(rules) { rules.associateBy { it.relativePath } }
     Column(
         Modifier
@@ -604,6 +637,66 @@ fun ExcludedFoldersScreen(
             title = stringResource(R.string.collection_excluded),
             onBack = onBack,
         )
+        if (!unlocked) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = FarSpacing.screenPadding)
+                    .testTag("excluded_folders_lock_gate"),
+                contentAlignment = Alignment.Center,
+            ) {
+                EditorialGlassCard(
+                    glass = glass,
+                    shape = RoundedCornerShape(24.dp),
+                    kind = GlassKind.Sheet,
+                    modifier = Modifier.widthIn(max = 380.dp),
+                    contentPadding = PaddingValues(24.dp),
+                    verticalSpacing = 12.dp,
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp).align(Alignment.CenterHorizontally),
+                    )
+                    Text(
+                        stringResource(R.string.excluded_lock_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        stringResource(R.string.excluded_lock_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!gateError.isNullOrBlank()) {
+                        Text(
+                            gateError.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Button(
+                        onClick = promptUnlock,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("excluded_folders_unlock_button"),
+                    ) {
+                        Icon(FarIcons.Biometric, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("  " + stringResource(R.string.app_lock_unlock_action))
+                    }
+                }
+            }
+            return@Column
+        }
         Text(
             stringResource(R.string.exclude_not_security_note),
             style = MaterialTheme.typography.bodyMedium,
@@ -696,6 +789,7 @@ fun ExcludedFoldersScreen(
 fun FilesTab(
     glass: FarGlassState,
     onOpenMedia: (uri: Uri, name: String, isVideo: Boolean) -> Unit = { _, _, _ -> },
+    onLockNow: (() -> Unit)? = null,
 ) {
     val fvm: FilesViewModel = viewModel()
     val ui by fvm.ui.collectAsState()
@@ -758,7 +852,7 @@ fun FilesTab(
     }
 
     Box(Modifier.fillMaxSize()) {
-        FilesScreen(ui, fvm, glass)
+        FilesScreen(ui, fvm, glass, onLockNow = onLockNow)
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -1032,6 +1126,18 @@ fun FilesTab(
         var sha256 by remember(propEvent) { mutableStateOf<String?>(null) }
         var hashing by remember(propEvent) { mutableStateOf(false) }
         var expectedSha by remember(propEvent) { mutableStateOf("") }
+        var folderStats by remember(propEvent) { mutableStateOf<Pair<Int, Long>?>(null) }
+        var computingFolder by remember(propEvent) { mutableStateOf(e.isDirectory) }
+        LaunchedEffect(propEvent) {
+            if (e.isDirectory) {
+                computingFolder = true
+                folderStats = when (val res = fvm.computeFolderSize(e)) {
+                    is FarResult.Ok -> res.value
+                    is FarResult.Err -> null
+                }
+                computingFolder = false
+            }
+        }
         AlertDialog(
             onDismissRequest = { props = null },
             title = { Text(e.name) },
@@ -1046,6 +1152,27 @@ fun FilesTab(
                     Text("Type: ${e.typeLabel}")
                     Text("Path: $path")
                     e.sizeBytes?.let { Text("Size: ${humanSize(it)}") }
+                    if (e.isDirectory) {
+                        when {
+                            computingFolder -> {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text(
+                                    stringResource(R.string.files_folder_size_computing),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            folderStats != null -> {
+                                val (cnt, totalBytes) = folderStats!!
+                                Text(
+                                    stringResource(R.string.files_folder_size_result, cnt, humanSize(totalBytes)),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFont),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("files_folder_calc_summary"),
+                                )
+                            }
+                        }
+                    }
                     e.modifiedLabel?.let { Text("Modified: $it") }
                     Text("Permissions: rename=${e.canRename}, move=${e.canMove}, delete=${e.canDelete}")
                     if (!e.isDirectory && fileUri != null) {

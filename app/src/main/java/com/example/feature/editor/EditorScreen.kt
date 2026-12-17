@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorMatrix as AColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -79,6 +80,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path as ComposePath
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -115,11 +119,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -141,6 +148,22 @@ enum class FilterPreset(
     GoldenHour(R.string.editor_preset_golden_hour, 0.05f, 0.14f, 0.22f, 0.34f, 0.18f),
 }
 
+enum class RedactionMode(val labelRes: Int) {
+    Pixelate(R.string.editor_redact_pixelate),
+    Blur(R.string.editor_redact_blur),
+    Solid(R.string.editor_redact_solid),
+}
+
+@Immutable
+data class RedactionPoint(val x: Float, val y: Float)
+
+@Immutable
+data class RedactionStroke(
+    val mode: RedactionMode = RedactionMode.Pixelate,
+    val radiusNorm: Float = 0.045f,
+    val points: List<RedactionPoint> = emptyList(),
+)
+
 /** One immutable snapshot per undo step. Replaying it on the source bitmap is the whole edit model (non-destructive). */
 @Immutable
 data class EditState(
@@ -158,9 +181,29 @@ data class EditState(
     val cropRight: Float = 1f,
     val cropBottom: Float = 1f,
     val preset: String = FilterPreset.Original.name,
+    val redactions: List<RedactionStroke> = emptyList(),
 ) {
     fun hasCustomCrop(): Boolean =
         cropLeft > 0.005f || cropTop > 0.005f || cropRight < 0.995f || cropBottom < 0.995f
+
+    /** Color/tone look without spatial crop/rotate/redaction strokes (safe for batch-applying onto different photos). */
+    fun withoutSpatialGeometryAndRedactions(): EditState = EditState(
+        brightness = brightness,
+        contrast = contrast,
+        saturation = saturation,
+        warmth = warmth,
+        vignette = vignette,
+        preset = preset,
+    )
+
+    fun applyColorLook(recipe: EditState): EditState = copy(
+        brightness = recipe.brightness,
+        contrast = recipe.contrast,
+        saturation = recipe.saturation,
+        warmth = recipe.warmth,
+        vignette = recipe.vignette,
+        preset = recipe.preset,
+    )
 
     fun toJson(): String = JSONObject().apply {
         put("b", brightness.toDouble())
@@ -177,6 +220,24 @@ data class EditState(
         put("cr", cropRight.toDouble())
         put("cb", cropBottom.toDouble())
         put("preset", preset)
+        if (redactions.isNotEmpty()) {
+            val arr = JSONArray()
+            redactions.forEach { stroke ->
+                val pts = JSONArray()
+                stroke.points.forEach { pt ->
+                    pts.put(JSONObject().apply {
+                        put("x", pt.x.toDouble())
+                        put("y", pt.y.toDouble())
+                    })
+                }
+                arr.put(JSONObject().apply {
+                    put("m", stroke.mode.name)
+                    put("rad", stroke.radiusNorm.toDouble())
+                    put("pts", pts)
+                })
+            }
+            put("redactions", arr)
+        }
     }.toString()
 
     companion object {
@@ -188,6 +249,30 @@ data class EditState(
                 val ct = obj.optDouble("ct", 0.0).toFloat().coerceIn(0f, 0.9f)
                 val cr = obj.optDouble("cr", 1.0).toFloat().coerceIn((cl + 0.1f).coerceAtMost(1f), 1f)
                 val cb = obj.optDouble("cb", 1.0).toFloat().coerceIn((ct + 0.1f).coerceAtMost(1f), 1f)
+                val redactionsArr = obj.optJSONArray("redactions")
+                val parsedRedactions = if (redactionsArr != null) {
+                    buildList {
+                        for (i in 0 until redactionsArr.length()) {
+                            val sObj = redactionsArr.optJSONObject(i) ?: continue
+                            val modeName = sObj.optString("m", RedactionMode.Pixelate.name)
+                            val mode = RedactionMode.entries.firstOrNull { it.name == modeName } ?: RedactionMode.Pixelate
+                            val rad = sObj.optDouble("rad", 0.045).toFloat().coerceIn(0.01f, 0.2f)
+                            val ptsArr = sObj.optJSONArray("pts") ?: continue
+                            val pts = buildList {
+                                for (j in 0 until ptsArr.length()) {
+                                    val pObj = ptsArr.optJSONObject(j) ?: continue
+                                    add(
+                                        RedactionPoint(
+                                            x = pObj.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
+                                            y = pObj.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f),
+                                        )
+                                    )
+                                }
+                            }
+                            if (pts.isNotEmpty()) add(RedactionStroke(mode = mode, radiusNorm = rad, points = pts))
+                        }
+                    }
+                } else emptyList()
                 EditState(
                     brightness = obj.optDouble("b", 0.0).toFloat().coerceIn(-1f, 1f),
                     contrast = obj.optDouble("c", 0.0).toFloat().coerceIn(-1f, 1f),
@@ -203,6 +288,7 @@ data class EditState(
                     cropRight = cr,
                     cropBottom = cb,
                     preset = obj.optString("preset", FilterPreset.Original.name),
+                    redactions = parsedRedactions,
                 )
             }.getOrNull()
         }
@@ -445,12 +531,119 @@ object EditorEngine {
                 }
                 canvas.drawRect(0f, 0f, result.width.toFloat(), result.height.toFloat(), paint)
             }
+            if (s.redactions.isNotEmpty()) {
+                applyRedactions(result, s.redactions)
+            }
             return result
         } catch (t: Throwable) {
             result?.let { if (it !== src && !it.isRecycled) it.recycle() }
             throw t
         } finally {
             if (out !== src && out !== result && !out.isRecycled) out.recycle()
+        }
+    }
+
+    /** Burns privacy redaction strokes (Pixelate, Blur, Solid) onto a mutable ARGB_8888 bitmap. */
+    fun applyRedactions(target: Bitmap, strokes: List<RedactionStroke>) {
+        if (target.isRecycled || strokes.isEmpty() || !target.isMutable) return
+        val w = target.width.coerceAtLeast(1)
+        val h = target.height.coerceAtLeast(1)
+        val minDim = min(w, h).toFloat()
+        val canvas = Canvas(target)
+
+        for (stroke in strokes) {
+            if (stroke.points.isEmpty()) continue
+            val radiusPx = (stroke.radiusNorm * minDim).coerceIn(6f, max(w, h) * 0.25f)
+            val linePath = android.graphics.Path()
+            if (stroke.points.size > 1) {
+                val first = stroke.points.first()
+                linePath.moveTo(first.x * w, first.y * h)
+                for (i in 1 until stroke.points.size) {
+                    val pt = stroke.points[i]
+                    linePath.lineTo(pt.x * w, pt.y * h)
+                }
+            }
+
+            if (stroke.mode == RedactionMode.Solid) {
+                if (stroke.points.size == 1) {
+                    val p = stroke.points.first()
+                    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        color = android.graphics.Color.BLACK
+                    }
+                    canvas.drawCircle(p.x * w, p.y * h, radiusPx, fillPaint)
+                } else {
+                    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = radiusPx * 2f
+                        strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
+                        color = android.graphics.Color.BLACK
+                    }
+                    canvas.drawPath(linePath, strokePaint)
+                }
+                continue
+            }
+
+            var minX = Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxX = 0f
+            var maxY = 0f
+            for (pt in stroke.points) {
+                val px = pt.x * w
+                val py = pt.y * h
+                if (px < minX) minX = px
+                if (py < minY) minY = py
+                if (px > maxX) maxX = px
+                if (py > maxY) maxY = py
+            }
+            val left = (minX - radiusPx - 4f).toInt().coerceIn(0, w - 1)
+            val top = (minY - radiusPx - 4f).toInt().coerceIn(0, h - 1)
+            val right = ceil((maxX + radiusPx + 4f).toDouble()).toInt().coerceIn(left + 1, w)
+            val bottom = ceil((maxY + radiusPx + 4f).toDouble()).toInt().coerceIn(top + 1, h)
+            val subW = (right - left).coerceAtLeast(1)
+            val subH = (bottom - top).coerceAtLeast(1)
+
+            val region = Bitmap.createBitmap(target, left, top, subW, subH)
+            var tiny: Bitmap? = null
+            var effect: Bitmap? = null
+            try {
+                if (stroke.mode == RedactionMode.Pixelate) {
+                    val block = (radiusPx / 2.2f).coerceIn(8f, 36f)
+                    val downW = (subW / block).roundToInt().coerceAtLeast(1)
+                    val downH = (subH / block).roundToInt().coerceAtLeast(1)
+                    tiny = Bitmap.createScaledBitmap(region, downW, downH, false)
+                    effect = Bitmap.createScaledBitmap(tiny, subW, subH, false)
+                } else {
+                    val blurDiv = (radiusPx * 0.45f).coerceIn(6f, 22f)
+                    val downW = (subW / blurDiv).roundToInt().coerceAtLeast(2)
+                    val downH = (subH / blurDiv).roundToInt().coerceAtLeast(2)
+                    tiny = Bitmap.createScaledBitmap(region, downW, downH, true)
+                    effect = Bitmap.createScaledBitmap(tiny, subW, subH, true)
+                }
+                val shader = BitmapShader(effect, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                    setLocalMatrix(Matrix().apply { setTranslate(left.toFloat(), top.toFloat()) })
+                }
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    isFilterBitmap = stroke.mode != RedactionMode.Pixelate
+                    this.shader = shader
+                }
+                if (stroke.points.size == 1) {
+                    val p = stroke.points.first()
+                    paint.style = Paint.Style.FILL
+                    canvas.drawCircle(p.x * w, p.y * h, radiusPx, paint)
+                } else {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = radiusPx * 2f
+                    paint.strokeCap = Paint.Cap.ROUND
+                    paint.strokeJoin = Paint.Join.ROUND
+                    canvas.drawPath(linePath, paint)
+                }
+            } finally {
+                if (!region.isRecycled) region.recycle()
+                tiny?.let { if (!it.isRecycled) it.recycle() }
+                effect?.let { if (!it.isRecycled) it.recycle() }
+            }
         }
     }
 
@@ -687,6 +880,7 @@ enum class EditTab(val labelRes: Int) {
     Presets(R.string.editor_tab_presets),
     Crop(R.string.editor_tab_crop),
     Rotate(R.string.editor_tab_rotate),
+    Redact(R.string.editor_tab_redact),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -710,6 +904,8 @@ fun EditorScreen(
 ) {
     val history = remember(initialState) { EditHistory(initialState ?: EditState()) }
     var tab by remember { mutableStateOf(EditTab.Adjust) }
+    var redactMode by remember { mutableStateOf(RedactionMode.Pixelate) }
+    var redactRadiusNorm by remember { mutableFloatStateOf(0.045f) }
     var comparing by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var stripExif by remember(stripExifDefault) { mutableStateOf(stripExifDefault) }
@@ -803,13 +999,27 @@ fun EditorScreen(
                     active.cropTop,
                     active.cropRight,
                     active.cropBottom,
+                    active.redactions,
                     applyCropNow,
+                    comparing,
                 ) {
                     val prev = renderedGeometry
                     val next = withContext(Dispatchers.Default) {
                         runCatching {
                             if (source.isRecycled) source
-                            else EditorEngine.renderGeometryOnly(source, active, applyCrop = applyCropNow)
+                            else {
+                                val geo = EditorEngine.renderGeometryOnly(source, active, applyCrop = applyCropNow)
+                                if (active.redactions.isNotEmpty() && !comparing && applyCropNow) {
+                                    val mutableCopy = if (geo.isMutable && geo !== source) geo
+                                    else geo.copy(Bitmap.Config.ARGB_8888, true).also {
+                                        if (geo !== source && !geo.isRecycled) geo.recycle()
+                                    }
+                                    EditorEngine.applyRedactions(mutableCopy, active.redactions)
+                                    mutableCopy
+                                } else {
+                                    geo
+                                }
+                            }
                         }.getOrDefault(source)
                     }
                     if (isActive && !next.isRecycled) {
@@ -834,7 +1044,7 @@ fun EditorScreen(
                         .pointerInput(tab) {
                             detectTapGestures(
                                 onPress = {
-                                    if (tab != EditTab.Crop) {
+                                    if (tab != EditTab.Crop && tab != EditTab.Redact) {
                                         comparing = true
                                         tryAwaitRelease()
                                         comparing = false
@@ -892,6 +1102,16 @@ fun EditorScreen(
                                                 cropBottom = b,
                                             )
                                         )
+                                    },
+                                )
+                            }
+                            if (tab == EditTab.Redact && !comparing) {
+                                RedactBrushOverlay(
+                                    mode = redactMode,
+                                    radiusNorm = redactRadiusNorm,
+                                    onCommitStroke = { newStroke ->
+                                        if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        history.commit(s.copy(redactions = s.redactions + newStroke))
                                     },
                                 )
                             }
@@ -1207,6 +1427,51 @@ fun EditorScreen(
                             }
                         }
                     }
+                    EditTab.Redact -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.editor_redact_hint),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(RedactionMode.entries, key = { it.name }) { mode ->
+                                FarFilterPill(
+                                    label = stringResource(mode.labelRes),
+                                    selected = redactMode == mode,
+                                    onClick = { redactMode = mode },
+                                    modifier = Modifier.testTag("redact_mode_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        AdjustSlider(
+                            label = stringResource(R.string.editor_redact_brush_size),
+                            value = redactRadiusNorm,
+                            range = 0.02f..0.10f,
+                            onLiveChange = { redactRadiusNorm = it },
+                            onCommit = { redactRadiusNorm = it },
+                        )
+                        if (s.redactions.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = { history.commit(s.copy(redactions = s.redactions.dropLast(1))) },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("redact_undo_stroke_button"),
+                                ) {
+                                    Text(stringResource(R.string.editor_redact_undo_stroke), maxLines = 1, softWrap = false)
+                                }
+                                TextButton(
+                                    onClick = { history.commit(s.copy(redactions = emptyList())) },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("redact_clear_button"),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.editor_redact_clear),
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 }
                 LazyRow(
@@ -1278,12 +1543,17 @@ fun EditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         EditTab.entries.forEach { t ->
-                            TextButton(
-                                onClick = { tab = t },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { tab = t }
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     stringResource(t.labelRes),
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = if (t == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1291,15 +1561,21 @@ fun EditorScreen(
                             }
                         }
                         if (hasEdits) {
-                            TextButton(
-                                onClick = {
-                                    if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    history.reset()
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("editor_reset_button"),
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        if (hapticsOn) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        history.reset()
+                                    }
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                                    .testTag("editor_reset_button"),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     stringResource(R.string.editor_reset),
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.error,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1475,3 +1751,96 @@ private fun AdjustSlider(
         )
     }
 }
+
+@Composable
+private fun RedactBrushOverlay(
+    mode: RedactionMode,
+    radiusNorm: Float,
+    onCommitStroke: (RedactionStroke) -> Unit,
+) {
+    var activePoints by remember { mutableStateOf<List<RedactionPoint>>(emptyList()) }
+    val currentMode by rememberUpdatedState(mode)
+    val currentRadius by rememberUpdatedState(radiusNorm)
+    val currentCommit by rememberUpdatedState(onCommitStroke)
+    val accentColor = MaterialTheme.colorScheme.primary
+
+    Canvas(
+        Modifier
+            .fillMaxSize()
+            .testTag("editor_redact_overlay")
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { start ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        activePoints = listOf(
+                            RedactionPoint((start.x / w).coerceIn(0f, 1f), (start.y / h).coerceIn(0f, 1f))
+                        )
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val h = size.height.toFloat().coerceAtLeast(1f)
+                        val pt = RedactionPoint(
+                            (change.position.x / w).coerceIn(0f, 1f),
+                            (change.position.y / h).coerceIn(0f, 1f),
+                        )
+                        val last = activePoints.lastOrNull()
+                        if (last == null || hypot((pt.x - last.x).toDouble(), (pt.y - last.y).toDouble()) > 0.008) {
+                            activePoints = activePoints + pt
+                        }
+                    },
+                    onDragEnd = {
+                        if (activePoints.isNotEmpty()) {
+                            currentCommit(
+                                RedactionStroke(
+                                    mode = currentMode,
+                                    radiusNorm = currentRadius,
+                                    points = activePoints,
+                                )
+                            )
+                        }
+                        activePoints = emptyList()
+                    },
+                    onDragCancel = {
+                        activePoints = emptyList()
+                    },
+                )
+            }
+    ) {
+        if (activePoints.isEmpty()) return@Canvas
+        val radiusPx = (currentRadius * min(size.width, size.height)).coerceIn(6f, max(size.width, size.height) * 0.25f)
+        val strokeColor = when (currentMode) {
+            RedactionMode.Solid -> Color.Black.copy(alpha = 0.88f)
+            RedactionMode.Blur -> accentColor.copy(alpha = 0.45f)
+            RedactionMode.Pixelate -> Color.White.copy(alpha = 0.55f)
+        }
+        if (activePoints.size == 1) {
+            val pt = activePoints.first()
+            drawCircle(
+                color = strokeColor,
+                radius = radiusPx,
+                center = Offset(pt.x * size.width, pt.y * size.height),
+            )
+        } else {
+            val path = ComposePath().apply {
+                val first = activePoints.first()
+                moveTo(first.x * size.width, first.y * size.height)
+                for (i in 1 until activePoints.size) {
+                    val pt = activePoints[i]
+                    lineTo(pt.x * size.width, pt.y * size.height)
+                }
+            }
+            drawPath(
+                path = path,
+                color = strokeColor,
+                style = Stroke(
+                    width = radiusPx * 2f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+}
+

@@ -171,6 +171,14 @@ data class MemoryUi(
     val mediaIds: Set<Long>,
 )
 
+@Immutable
+data class DeviceFolderUi(
+    val relativePath: String,
+    val displayName: String,
+    val count: Int,
+    val coverUri: String?,
+)
+
 enum class SystemCollection(val labelRes: Int, val icon: ImageVector) {
     Favorites(R.string.collection_favorites, Icons.Filled.Favorite),
     RecentlyViewed(R.string.collection_recent, Icons.Filled.History),
@@ -200,6 +208,8 @@ fun AlbumsScreen(
     onPickCover: (AlbumUi) -> Unit,
     onDeleteAlbum: (AlbumUi) -> Unit,
     modifier: Modifier = Modifier,
+    deviceFolders: List<DeviceFolderUi> = emptyList(),
+    onOpenDeviceFolder: ((DeviceFolderUi) -> Unit)? = null,
     subNav: (@Composable () -> Unit)? = null,
 ) {
     var creating by remember { mutableStateOf(false) }
@@ -276,6 +286,62 @@ fun AlbumsScreen(
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (deviceFolders.isNotEmpty() && onOpenDeviceFolder != null) {
+                    item(key = "device_folders_section", span = { GridItemSpan(2) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                stringResource(R.string.albums_device_folders_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(deviceFolders, key = { it.relativePath }) { folder ->
+                                    Column(
+                                        Modifier
+                                            .width(124.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .glass(glass, RoundedCornerShape(16.dp), GlassKind.Chip, elevated = false)
+                                            .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(16.dp))
+                                            .clickable { onOpenDeviceFolder(folder) }
+                                            .padding(8.dp)
+                                            .testTag("device_folder_${folder.displayName.lowercase()}"),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1.15f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(semantic.elevatedSurface),
+                                        ) {
+                                            if (folder.coverUri != null) {
+                                                AsyncImage(
+                                                    folder.coverUri,
+                                                    folder.displayName,
+                                                    Modifier.fillMaxSize(),
+                                                    contentScale = ContentScale.Crop,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            folder.displayName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            pluralStringResource(R.plurals.item_count, folder.count, folder.count),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }

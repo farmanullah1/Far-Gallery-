@@ -810,4 +810,69 @@
     <string name="error_log_cleared_toast">Error logs cleared</string>
     <string name="error_log_delete_entry">Delete entry</string>
     <string name="startup_preparing_library">Preparing your gallery…</string>
+    <string name="dup_tab_similar">Similar</string>
+    <string name="dup_similar_scanning">Indexing visual similarity %1$d of %2$d photos…</string>
+    <string name="dup_similar_empty_title">No visually similar shots found</string>
+    <string name="dup_similar_empty_body">Adjust the similarity slider or keep capturing.</string>
+    <string name="dup_similar_threshold">Similarity threshold: ≥%1$d%%</string>
+    <string name="dup_similar_summary">%1$d similar groups · ≥%2$d%% match</string>
+    <string name="dup_similar_group_count">%1$d visually similar photos</string>
+    <string name="albums_device_folders_title">On-device folders</string>
+    <string name="batch_shift_date">Shift date</string>
+    <string name="batch_shift_date_title">Shift date &amp; time (%1$d)</string>
+    <string name="batch_shift_hours">Hours offset: %1$s%2$dh</string>
+    <string name="batch_shift_minutes">Minutes offset: %1$s%2$dm</string>
+    <string name="batch_shift_preview_before">Current: %1$s</string>
+    <string name="batch_shift_preview_after">Shifted: %1$s</string>
+    <string name="batch_shift_done">Updated timestamps on %1$d item(s)</string>
+    <string name="batch_shift_partial">Updated %1$d item(s), %2$d blocked by Android</string>
+    <string name="batch_shift_denied">Timestamp edit permission was declined</string>
+
+    <!-- Step 3: Privacy Redact Brush, Batch Recipe Apply & Video Keyframe Strip -->
+    <string name="editor_tab_redact">Redact</string>
+    <string name="editor_redact_pixelate">Pixelate</string>
+    <string name="editor_redact_blur">Blur</string>
+    <string name="editor_redact_solid">Solid block</string>
+    <string name="editor_redact_brush_size">Brush size</string>
+    <string name="editor_redact_undo_stroke">Undo stroke</string>
+    <string name="editor_redact_clear">Clear</string>
+    <string name="editor_redact_hint">Draw over faces, plates, or sensitive text to redact before saving.</string>
+    <string name="batch_apply_recipe">Apply look</string>
+    <string name="batch_apply_recipe_running">Applying copied look</string>
+    <string name="batch_apply_recipe_done">Saved %1$d photo(s) with copied look</string>
+    <string name="batch_apply_recipe_partial">Saved %1$d photo(s), %2$d failed</string>
+    <string name="video_trim_frames_hint">Drag handles along frames to trim</string>
+
+    <!-- Step 4: Files Inspector, Folder Size, Privacy Gates & Share Diff -->
+    <string name="files_inspector_title">Inspector</string>
+    <string name="files_inspector_toggle">Toggle inspector</string>
+    <string name="files_inspector_empty">Select an item or inspect the current folder</string>
+    <string name="files_inspector_multi">%1$d items selected</string>
+    <string name="files_folder_size_computing">Calculating folder size…</string>
+    <string name="files_folder_size_result">%1$d file(s) · %2$s</string>
+    <string name="cd_lock_now">Lock app now</string>
+    <string name="excluded_lock_title">Hidden &amp; Excluded Folders Locked</string>
+    <string name="excluded_lock_body">Unlock with biometrics or your device PIN to view or change hidden folder rules.</string>
+    <string name="share_diff_strips">Strips from %1$d photo(s): %2$s</string>
+    <string name="share_diff_keeps">Keeps original EXIF: %1$s</string>
+    <string name="share_diff_clean_none">No GPS, camera, or date EXIF tags detected in selection.</string>
+    <string name="share_diff_gps">%1$d GPS</string>
+    <string name="share_diff_camera">%1$d camera</string>
+    <string name="share_diff_date">%1$d date</string>
+
+    <!-- Step 5: Smart 4-Corner Doc Scanner, Live Luma Histogram & 16:9 Aspect -->
+    <string name="doc_scan_adjust_title">Adjust document corners</string>
+    <string name="doc_scan_adjust_hint">Drag the 4 corners to frame the page, then choose a look.</string>
+    <string name="doc_scan_filter_original">Original</string>
+    <string name="doc_scan_filter_enhanced">Enhanced</string>
+    <string name="doc_scan_filter_bw">B&amp;W Scan</string>
+    <string name="doc_scan_apply">Apply scan</string>
+    <string name="doc_scan_keep_raw">Keep raw</string>
+    <string name="doc_scan_reset_corners">Reset</string>
+    <string name="doc_scan_applied_toast">Perspective-corrected scan saved</string>
+    <string name="camera_histogram">Histogram</string>
+    <string name="cd_luma_histogram">Live luminance histogram</string>
+    <string name="camera_aspect_4_3">4:3</string>
+    <string name="camera_aspect_16_9">16:9</string>
+    <string name="camera_aspect_1_1">1:1</string>
 </resources>

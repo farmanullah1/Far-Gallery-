@@ -52,14 +52,19 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +73,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +81,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -193,20 +200,32 @@ interface FilesActions {
 
 /** Phone = Apple Files (Locations + push navigation). >= 840dp = Ubuntu Files (sidebar + path bar + columns). */
 @Composable
-fun FilesScreen(state: FilesUiState, actions: FilesActions, glass: FarGlassState, modifier: Modifier = Modifier) {
+fun FilesScreen(
+    state: FilesUiState,
+    actions: FilesActions,
+    glass: FarGlassState,
+    modifier: Modifier = Modifier,
+    onLockNow: (() -> Unit)? = null,
+) {
     BackHandler(enabled = state.selectedPlaceId != null) {
         actions.up()
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         BoxWithConstraints(modifier.fillMaxSize().editorialBackdrop()) {
-            if (maxWidth >= 840.dp) DesktopLayout(state, actions, glass) else PhoneLayout(state, actions, glass)
+            if (maxWidth >= 840.dp) DesktopLayout(state, actions, glass, maxWidth >= 1040.dp, onLockNow)
+            else PhoneLayout(state, actions, glass, onLockNow)
         }
     }
 }
 
 /* ------------------------------ Phone (Apple Files) ------------------------------ */
 @Composable
-private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassState) {
+private fun PhoneLayout(
+    state: FilesUiState,
+    a: FilesActions,
+    glass: FarGlassState,
+    onLockNow: (() -> Unit)? = null,
+) {
     val ctx = LocalContext.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -255,26 +274,45 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                             Icons.Filled.Folder,
                             "Grant a folder to browse",
                             "Pick Internal storage, Downloads, or an SD card with Android's folder picker. Far Files only touches folders you choose.",
-                            Modifier.height(260.dp),
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             primary = ErrorAction("Add folder…", true) { a.openPlace("add") },
+                            illustrationRes = R.drawable.img_empty_files,
                         )
                     }
                 }
             }
-            Text(
-                stringResource(R.string.nav_files),
-                style = MaterialTheme.typography.displayLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
+            Row(
+                Modifier
                     .align(Alignment.TopCenter)
                     .widthIn(max = 720.dp)
                     .fillMaxWidth()
                     .onSizeChanged { locationsHeaderHeightPx = it.height }
                     .statusBarsPadding()
                     .padding(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    stringResource(R.string.nav_files),
+                    style = MaterialTheme.typography.displayLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onLockNow != null) {
+                    IconButton(
+                        onClick = onLockNow,
+                        modifier = Modifier.size(48.dp).testTag("files_lock_now_button"),
+                    ) {
+                        Icon(
+                            Icons.Filled.Lock,
+                            stringResource(R.string.cd_lock_now),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
         }
     } else {
         var searching by remember(state.selectedPlaceId) { mutableStateOf(false) }
@@ -382,6 +420,18 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
                         if (state.selectedPlaceId != "starred") {
                             IconButton(onClick = a::newFolder, modifier = Modifier.size(48.dp).testTag("files_new_folder_button")) {
                                 Icon(Icons.Filled.CreateNewFolder, stringResource(R.string.files_new_folder), tint = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                        if (onLockNow != null) {
+                            IconButton(
+                                onClick = onLockNow,
+                                modifier = Modifier.size(48.dp).testTag("files_lock_now_button"),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    stringResource(R.string.cd_lock_now),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     }
@@ -555,7 +605,18 @@ private fun PhoneLayout(state: FilesUiState, a: FilesActions, glass: FarGlassSta
 
 /* ------------------------------ Desktop / tablet (Ubuntu Files) ------------------------------ */
 @Composable
-private fun DesktopLayout(state: FilesUiState, a: FilesActions, glass: FarGlassState) {
+private fun DesktopLayout(
+    state: FilesUiState,
+    a: FilesActions,
+    glass: FarGlassState,
+    wideInspectorDefault: Boolean = true,
+    onLockNow: (() -> Unit)? = null,
+) {
+    var inspectorOpen by remember(wideInspectorDefault) { mutableStateOf(wideInspectorDefault) }
+    LaunchedEffect(state.selection.isNotEmpty()) {
+        if (state.selection.isNotEmpty()) inspectorOpen = true
+    }
+    val showInspector = inspectorOpen
     Row(Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -651,6 +712,28 @@ private fun DesktopLayout(state: FilesUiState, a: FilesActions, glass: FarGlassS
                         Icon(Icons.Filled.CreateNewFolder, stringResource(R.string.files_new_folder), tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
+                IconButton(
+                    onClick = { inspectorOpen = !inspectorOpen },
+                    modifier = Modifier.size(48.dp).testTag("desktop_inspector_toggle"),
+                ) {
+                    Icon(
+                        Icons.Filled.Info,
+                        stringResource(R.string.files_inspector_toggle),
+                        tint = if (showInspector) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                if (onLockNow != null) {
+                    IconButton(
+                        onClick = onLockNow,
+                        modifier = Modifier.size(48.dp).testTag("files_lock_now_button"),
+                    ) {
+                        Icon(
+                            Icons.Filled.Lock,
+                            stringResource(R.string.cd_lock_now),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
             }
             if (state.selectedPlaceId == null) {
                 EmptyState(
@@ -658,6 +741,7 @@ private fun DesktopLayout(state: FilesUiState, a: FilesActions, glass: FarGlassS
                     "Select a folder on the left",
                     "Or add a new folder using Android's folder picker.",
                     primary = ErrorAction("Add folder…", true) { a.openPlace("add") },
+                    illustrationRes = R.drawable.img_empty_files,
                 )
             } else {
                 val semantic = LocalSemanticColors.current
@@ -703,6 +787,149 @@ private fun DesktopLayout(state: FilesUiState, a: FilesActions, glass: FarGlassS
                         }
                     }
                 }
+            }
+        }
+
+        if (showInspector && state.selectedPlaceId != null) {
+            DesktopInspectorPane(state = state, a = a, glass = glass)
+        }
+    }
+}
+
+@Composable
+private fun DesktopInspectorPane(state: FilesUiState, a: FilesActions, glass: FarGlassState) {
+    val ctx = LocalContext.current
+    val contentEntries = (state.entries as? UiState.Content)?.data.orEmpty()
+    val focused = remember(state.selection, contentEntries) {
+        if (state.selection.size == 1) {
+            val id = state.selection.first()
+            contentEntries.firstOrNull { it.id == id }
+        } else null
+    }
+    Column(
+        Modifier
+            .width(268.dp)
+            .fillMaxHeight()
+            .glass(glass, RoundedCornerShape(0.dp), GlassKind.Bar, elevated = false)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(14.dp)
+            .testTag("desktop_inspector_pane"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            stringResource(R.string.files_inspector_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        when {
+            focused != null -> {
+                val isPreviewMedia = !focused.isDirectory && focused.contentUri != null &&
+                    (focused.mime?.startsWith("image/") == true || focused.mime?.startsWith("video/") == true)
+                if (isPreviewMedia) {
+                    AsyncImage(
+                        model = focused.contentUri,
+                        contentDescription = focused.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(14.dp)),
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FileIcon(focused, 48.dp)
+                    }
+                }
+                Text(
+                    focused.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    focused.typeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                focused.sizeBytes?.let {
+                    Text(
+                        humanSize(it),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                focused.modifiedLabel?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Button(
+                    onClick = { a.openEntry(focused) },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Filled.OpenInNew, null, Modifier.size(18.dp))
+                    Text("  " + stringResource(R.string.action_open))
+                }
+                if (!focused.isDirectory) {
+                    OutlinedButton(
+                        onClick = { a.contextAction(focused, "share") },
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Share, null, Modifier.size(18.dp))
+                        Text("  " + stringResource(R.string.action_share))
+                    }
+                }
+                OutlinedButton(
+                    onClick = { a.contextAction(focused, "properties") },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(Icons.Filled.Info, null, Modifier.size(18.dp))
+                    Text("  " + stringResource(R.string.files_properties))
+                }
+            }
+            state.selection.size > 1 -> {
+                Text(
+                    stringResource(R.string.files_inspector_multi, state.selection.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    stringResource(R.string.files_inspector_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                Text(
+                    state.crumbs.lastOrNull() ?: stringResource(R.string.nav_files),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                state.folderSummary?.let { (cnt, bytes) ->
+                    Text(
+                        stringResource(R.string.files_folder_summary, cnt, Formatter.formatFileSize(ctx, bytes)),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    stringResource(R.string.files_inspector_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -785,6 +1012,7 @@ private fun EntriesPane(state: FilesUiState, a: FilesActions, modifier: Modifier
                     Icons.Filled.Folder,
                     stringResource(R.string.files_empty_title),
                     stringResource(R.string.files_empty_body),
+                    illustrationRes = R.drawable.img_empty_files,
                 )
             }
             is UiState.Content -> {

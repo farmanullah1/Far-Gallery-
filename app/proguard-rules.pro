@@ -20,10 +20,16 @@
 # Keep Kotlin Serialization & Coroutines metadata
 -keepattributes *Annotation*,InnerClasses,Signature
 -dontwarn kotlinx.coroutines.**
+-keepclassmembers class com.example.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep @kotlinx.serialization.Serializable class com.example.** { *; }
+-keepclassmembers @kotlinx.serialization.Serializable class com.example.** { *; }
 
 # Keep CameraX / Media3 / ML Kit reflection entry points
 -keep class androidx.camera.** { *; }
 -keep class androidx.media3.** { *; }
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.datatransport.**
+
 

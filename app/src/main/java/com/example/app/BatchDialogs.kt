@@ -1,5 +1,7 @@
 package com.example.app
 
+import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,12 +40,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,10 +56,18 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.media.BatchMediaOps
 import com.example.core.media.BatchResizeConfig
+import com.example.core.media.ExifDateShifter
+import com.example.core.media.ExifScrubber
 import com.example.core.media.MediaRow
 import com.example.core.media.QuickSharePreset
 import com.example.core.media.ResizePreset
+import com.example.core.media.ShareMetadataDiff
 import com.example.ui.components.FarFilterPill
+import com.example.ui.theme.LocalSemanticColors
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun BatchResizeDialog(
@@ -251,8 +264,14 @@ fun QuickSharePresetDialog(
     defaultPreset: QuickSharePreset,
     onPickPreset: (QuickSharePreset) -> Unit,
     onDismiss: () -> Unit,
+    uris: List<Uri> = emptyList(),
 ) {
+    val ctx = LocalContext.current
+    val semantic = LocalSemanticColors.current
     var selected by remember(defaultPreset) { mutableStateOf(defaultPreset) }
+    val diff by produceState<ShareMetadataDiff?>(initialValue = null, uris) {
+        value = if (uris.isEmpty()) null else ExifScrubber.inspectShareDiff(ctx.contentResolver, uris)
+    }
     val options = listOf(
         Triple(QuickSharePreset.Original, R.string.share_preset_original, R.string.share_preset_original_sub),
         Triple(QuickSharePreset.PrivacyClean, R.string.share_preset_clean, R.string.share_preset_clean_sub),
@@ -266,10 +285,52 @@ fun QuickSharePresetDialog(
         text = {
             Column(
                 Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                diff?.let { d ->
+                    val isCleanPreset = selected != QuickSharePreset.Original
+                    val summary = if (!d.hasAnySensitiveTags) {
+                        stringResource(R.string.share_diff_clean_none)
+                    } else {
+                        val tags = buildList {
+                            if (d.gpsCount > 0) add(stringResource(R.string.share_diff_gps, d.gpsCount))
+                            if (d.cameraCount > 0) add(stringResource(R.string.share_diff_camera, d.cameraCount))
+                            if (d.dateCount > 0) add(stringResource(R.string.share_diff_date, d.dateCount))
+                        }.joinToString(" · ")
+                        if (isCleanPreset) {
+                            stringResource(R.string.share_diff_strips, d.imageCount, tags)
+                        } else {
+                            stringResource(R.string.share_diff_keeps, tags)
+                        }
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isCleanPreset || !d.hasAnySensitiveTags) semantic.success.copy(alpha = 0.12f)
+                                else semantic.warning.copy(alpha = 0.14f)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("share_metadata_diff_badge"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.PrivacyTip,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = if (isCleanPreset || !d.hasAnySensitiveTags) semantic.success else semantic.warning,
+                        )
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
                 options.forEach { (preset, titleRes, subRes) ->
                     Row(
                         Modifier
@@ -317,6 +378,100 @@ fun QuickSharePresetDialog(
             ) {
                 Text(stringResource(R.string.action_cancel))
             }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BatchDateShiftDialog(
+    targets: List<MediaRow>,
+    onConfirm: (deltaMs: Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var deltaHours by remember { mutableIntStateOf(0) }
+    var deltaMinutes by remember { mutableIntStateOf(0) }
+    val sampleMs = targets.firstOrNull()?.takenMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+    val shiftedMs = ExifDateShifter.computeShiftedEpochMs(sampleMs, deltaHours.toLong(), deltaMinutes.toLong())
+    val previewFmt = remember { DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.getDefault()) }
+    val zone = remember { ZoneId.systemDefault() }
+    val beforeLabel = previewFmt.format(Instant.ofEpochMilli(sampleMs).atZone(zone))
+    val afterLabel = previewFmt.format(Instant.ofEpochMilli(shiftedMs).atZone(zone))
+    val deltaMs = (deltaHours * 3_600_000L) + (deltaMinutes * 60_000L)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("batch_date_shift_dialog"),
+        title = { Text(stringResource(R.string.batch_shift_date_title, targets.size)) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    stringResource(R.string.batch_shift_hours, if (deltaHours >= 0) "+" else "", deltaHours),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(-24, -6, -1, 1, 6, 24).forEach { step ->
+                        FarFilterPill(
+                            label = if (step > 0) "+${step}h" else "${step}h",
+                            selected = false,
+                            onClick = { deltaHours = (deltaHours + step).coerceIn(-8760, 8760) },
+                            modifier = Modifier.testTag("shift_hours_$step"),
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.batch_shift_minutes, if (deltaMinutes >= 0) "+" else "", deltaMinutes),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(-30, -15, -5, 5, 15, 30).forEach { step ->
+                        FarFilterPill(
+                            label = if (step > 0) "+${step}m" else "${step}m",
+                            selected = false,
+                            onClick = { deltaMinutes = (deltaMinutes + step).coerceIn(-59, 59) },
+                            modifier = Modifier.testTag("shift_minutes_$step"),
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.batch_shift_preview_before, beforeLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(R.string.batch_shift_preview_after, afterLabel),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(deltaMs) },
+                enabled = deltaMs != 0L,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("batch_date_shift_confirm"),
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }

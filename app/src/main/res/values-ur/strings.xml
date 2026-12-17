@@ -805,4 +805,69 @@
     <string name="error_log_cleared_toast">خرابی کے لاگز صاف ہو گئے</string>
     <string name="error_log_delete_entry">اندراج حذف کریں</string>
     <string name="startup_preparing_library">آپ کی گیلری تیار ہو رہی ہے…</string>
+    <string name="dup_tab_similar">ملتی جلتی</string>
+    <string name="dup_similar_scanning">%2$d میں سے %1$d تصاویر کی مشابہت چیک ہو رہی ہے…</string>
+    <string name="dup_similar_empty_title">ملتی جلتی تصاویر نہیں ملیں</string>
+    <string name="dup_similar_empty_body">مشابہت کی حد کم یا زیادہ کر کے دیکھیں۔</string>
+    <string name="dup_similar_threshold">مشابہت کی حد: ≥%1$d%%</string>
+    <string name="dup_similar_summary">%1$d ملتے جلتے گروپ · ≥%2$d%%</string>
+    <string name="dup_similar_group_count">%1$d ملتی جلتی تصاویر</string>
+    <string name="albums_device_folders_title">ڈیوائس کے فولڈرز</string>
+    <string name="batch_shift_date">تاریخ بدلیں</string>
+    <string name="batch_shift_date_title">تاریخ اور وقت بدلیں (%1$d)</string>
+    <string name="batch_shift_hours">گھنٹوں کا فرق: %1$s%2$dh</string>
+    <string name="batch_shift_minutes">منٹوں کا فرق: %1$s%2$dm</string>
+    <string name="batch_shift_preview_before">موجودہ: %1$s</string>
+    <string name="batch_shift_preview_after">تبدیل شدہ: %1$s</string>
+    <string name="batch_shift_done">%1$d فائلوں کا وقت اپڈیٹ ہو گیا</string>
+    <string name="batch_shift_partial">%1$d فائلیں اپڈیٹ ہوئیں، %2$d اینڈرائیڈ نے روک دیں</string>
+    <string name="batch_shift_denied">وقت تبدیل کرنے کی اجازت مسترد ہو گئی</string>
+
+    <!-- Step 3: Privacy Redact Brush, Batch Recipe Apply & Video Keyframe Strip -->
+    <string name="editor_tab_redact">رازداری</string>
+    <string name="editor_redact_pixelate">پکسلیٹ</string>
+    <string name="editor_redact_blur">دھندلا</string>
+    <string name="editor_redact_solid">مکمل ڈھانپیں</string>
+    <string name="editor_redact_brush_size">برش کا سائز</string>
+    <string name="editor_redact_undo_stroke">اسٹروک واپس لیں</string>
+    <string name="editor_redact_clear">صاف کریں</string>
+    <string name="editor_redact_hint">محفوظ کرنے سے پہلے چہرے، نمبر پلیٹ یا حساس متن چھپانے کے لیے انگلی پھیریں۔</string>
+    <string name="batch_apply_recipe">لُک لگائیں</string>
+    <string name="batch_apply_recipe_running">کاپی شدہ لُک لاگو ہو رہی ہے</string>
+    <string name="batch_apply_recipe_done">%1$d تصاویر کاپی شدہ لُک کے ساتھ محفوظ ہو گئیں</string>
+    <string name="batch_apply_recipe_partial">%1$d تصاویر محفوظ ہوئیں، %2$d ناکام رہیں</string>
+    <string name="video_trim_frames_hint">تراشنے کے لیے فریمز پر ہینڈلز کھینچیں</string>
+
+    <!-- Step 4: Files Inspector, Folder Size, Privacy Gates & Share Diff -->
+    <string name="files_inspector_title">تفصیلات پینل</string>
+    <string name="files_inspector_toggle">تفصیلات پینل دکھائیں یا چھپائیں</string>
+    <string name="files_inspector_empty">فائل منتخب کریں یا موجودہ فولڈر دیکھیں</string>
+    <string name="files_inspector_multi">%1$d آئٹمز منتخب ہیں</string>
+    <string name="files_folder_size_computing">فولڈر کا سائز شمار ہو رہا ہے…</string>
+    <string name="files_folder_size_result">%1$d فائلیں · %2$s</string>
+    <string name="cd_lock_now">ایپ ابھی لاک کریں</string>
+    <string name="excluded_lock_title">خفیہ اور مستثنیٰ فولڈرز لاک ہیں</string>
+    <string name="excluded_lock_body">خفیہ فولڈر کے اصول دیکھنے یا بدلنے کے لیے بایومیٹرک یا ڈیوائس پن سے ان لاک کریں۔</string>
+    <string name="share_diff_strips">%1$d تصاویر سے ہٹایا جائے گا: %2$s</string>
+    <string name="share_diff_keeps">اصل EXIF برقرار رہے گا: %1$s</string>
+    <string name="share_diff_clean_none">منتخب تصاویر میں کوئی GPS، کیمرہ یا تاریخ EXIF ٹیگ نہیں ملا۔</string>
+    <string name="share_diff_gps">%1$d GPS</string>
+    <string name="share_diff_camera">%1$d کیمرہ</string>
+    <string name="share_diff_date">%1$d تاریخ</string>
+
+    <!-- Step 5: Smart 4-Corner Doc Scanner, Live Luma Histogram & 16:9 Aspect -->
+    <string name="doc_scan_adjust_title">دستاویز کے کونے درست کریں</string>
+    <string name="doc_scan_adjust_hint">صفحے کو فریم کرنے کے لیے 4 کونے کھینچیں اور فلٹر منتخب کریں۔</string>
+    <string name="doc_scan_filter_original">اصل</string>
+    <string name="doc_scan_filter_enhanced">بہتر</string>
+    <string name="doc_scan_filter_bw">بلیک اینڈ وائٹ</string>
+    <string name="doc_scan_apply">اسکین محفوظ کریں</string>
+    <string name="doc_scan_keep_raw">اصل رکھیں</string>
+    <string name="doc_scan_reset_corners">ری سیٹ</string>
+    <string name="doc_scan_applied_toast">درست شدہ دستاویز اسکین محفوظ ہو گیا</string>
+    <string name="camera_histogram">ہسٹوگرام</string>
+    <string name="cd_luma_histogram">لائیو روشنی کا ہسٹوگرام</string>
+    <string name="camera_aspect_4_3">4:3</string>
+    <string name="camera_aspect_16_9">16:9</string>
+    <string name="camera_aspect_1_1">1:1</string>
 </resources>

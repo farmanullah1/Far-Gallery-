@@ -162,6 +162,45 @@ class DocumentOps(private val r: ContentResolver) {
         emit(hits.toList())
     }.flowOn(Dispatchers.IO)
 
+    /**
+     * Computes recursive file count and byte total for [docId] with depth & entry caps
+     * so malformed SAF trees cannot loop infinitely.
+     */
+    suspend fun computeFolderSizeBytes(
+        tree: Uri,
+        docId: String,
+        maxDepth: Int = 6,
+        maxEntries: Int = 5000,
+    ): Pair<Int, Long> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val visited = HashSet<String>()
+        queue.addLast(docId to 0)
+        visited += docId
+        var fileCount = 0
+        var totalBytes = 0L
+        var seen = 0
+
+        while (queue.isNotEmpty() && seen < maxEntries) {
+            currentCoroutineContext().ensureActive()
+            val (curId, depth) = queue.removeFirst()
+            val children = (list(tree, curId) as? FarResult.Ok)?.value ?: continue
+            for (child in children) {
+                currentCoroutineContext().ensureActive()
+                seen++
+                if (child.isDir) {
+                    if (depth < maxDepth && visited.add(child.docId)) {
+                        queue.addLast(child.docId to (depth + 1))
+                    }
+                } else {
+                    fileCount++
+                    totalBytes += (child.size ?: 0L).coerceAtLeast(0L)
+                }
+                if (seen >= maxEntries) break
+            }
+        }
+        fileCount to totalBytes
+    }
+
     fun create(tree: Uri, parentDocId: String, mime: String, name: String): FarResult<String> = farCatching {
         val u = DocumentsContract.createDocument(r, docUri(tree, parentDocId), mime, name)
             ?: throw java.io.IOException("create failed")

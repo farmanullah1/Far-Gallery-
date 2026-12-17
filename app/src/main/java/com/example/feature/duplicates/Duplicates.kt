@@ -33,15 +33,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BurstMode
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +66,8 @@ import com.example.core.database.AssetAvailability
 import com.example.core.database.FarDatabase
 import com.example.core.database.MediaAssetEntity
 import com.example.core.media.MediaRow
+import com.example.core.media.PerceptualHashEngine
+import com.example.core.media.SimilarScan
 import com.example.core.storage.Checksums
 import com.example.ui.components.FarFilterPill
 import com.example.ui.components.FarTopBar
@@ -96,6 +101,7 @@ sealed interface DupScan {
 
 enum class DupReviewMode(val labelRes: Int) {
     Exact(R.string.dup_tab_exact),
+    Similar(R.string.dup_tab_similar),
     Bursts(R.string.dup_tab_bursts),
     Blurry(R.string.dup_tab_blurry),
 }
@@ -431,6 +437,9 @@ fun DuplicatesScreen(
     blurScanning: BlurScan.Progress? = null,
     blurryItems: List<BlurCandidate> = emptyList(),
     burstGroups: List<BurstGroup> = emptyList(),
+    similarScanning: SimilarScan.Progress? = null,
+    hashedSimilarPool: List<Pair<DupItem, Long>> = emptyList(),
+    onStartSimilarScan: (() -> Unit)? = null,
     onStartBlurScan: (() -> Unit)? = null,
     onPreview: ((MediaRow) -> Unit)? = null,
 ) {
@@ -438,12 +447,17 @@ fun DuplicatesScreen(
     val ctx = LocalContext.current
     val semantic = LocalSemanticColors.current
     var mode by remember { mutableStateOf(DupReviewMode.Exact) }
+    var maxHammingDistance by remember { mutableIntStateOf(8) }
+    val similarGroups = remember(hashedSimilarPool, maxHammingDistance) {
+        PerceptualHashEngine.clusterSimilar(hashedSimilarPool, maxHammingDistance)
+    }
 
     val marked = remember(groups) {
         mutableStateMapOf<Long, Boolean>().apply {
             DuplicateLogic.smartSelectExtraCopies(groups).forEach { this[it] = true }
         }
     }
+    val similarMarked = remember(similarGroups) { mutableStateMapOf<Long, Boolean>() }
     val burstMarked = remember(burstGroups) { mutableStateMapOf<Long, Boolean>() }
     val blurMarked = remember(blurryItems) { mutableStateMapOf<Long, Boolean>() }
 
@@ -471,7 +485,9 @@ fun DuplicatesScreen(
                     selected = mode == m,
                     onClick = {
                         mode = m
-                        if (m == DupReviewMode.Blurry) {
+                        if (m == DupReviewMode.Similar) {
+                            onStartSimilarScan?.invoke()
+                        } else if (m == DupReviewMode.Blurry) {
                             onStartBlurScan?.invoke()
                         }
                     },
@@ -651,6 +667,203 @@ fun DuplicatesScreen(
                             .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
                             .defaultMinSize(minHeight = 48.dp)
                             .testTag("duplicates_trash_button"),
+                    ) {
+                        Text(
+                            "Move ${chosen.size} to Recently Deleted",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            DupReviewMode.Similar -> {
+                val thresholdPercent = PerceptualHashEngine.similarityPercent(maxHammingDistance)
+                EditorialGlassCard(
+                    glass = glass,
+                    kind = GlassKind.Chip,
+                    elevated = false,
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .padding(horizontal = FarSpacing.screenPadding, vertical = 6.dp),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalSpacing = 4.dp,
+                ) {
+                    Text(
+                        stringResource(R.string.dup_similar_threshold, thresholdPercent),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Slider(
+                        value = maxHammingDistance.toFloat(),
+                        onValueChange = { maxHammingDistance = it.toInt().coerceIn(4, 14) },
+                        valueRange = 4f..14f,
+                        steps = 9,
+                        modifier = Modifier.testTag("dup_similar_threshold_slider"),
+                    )
+                }
+
+                if (similarScanning != null && similarGroups.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(
+                            Modifier
+                                .widthIn(max = 480.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = FarSpacing.screenPadding),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    if (similarScanning.total == 0) 0f
+                                    else similarScanning.hashed.toFloat() / similarScanning.total
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                stringResource(
+                                    R.string.dup_similar_scanning,
+                                    similarScanning.hashed,
+                                    similarScanning.total,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else if (similarScanning == null && similarGroups.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        EmptyState(
+                            Icons.Filled.PhotoLibrary,
+                            stringResource(R.string.dup_similar_empty_title),
+                            stringResource(R.string.dup_similar_empty_body),
+                        )
+                    }
+                } else {
+                    Text(
+                        stringResource(R.string.dup_similar_summary, similarGroups.size, thresholdPercent),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = FarSpacing.screenPadding, vertical = 2.dp),
+                    )
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = FarSpacing.screenPadding, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth(),
+                    ) {
+                        items(similarGroups, key = { it.id }) { group ->
+                            EditorialGlassCard(
+                                glass = glass,
+                                kind = GlassKind.Chip,
+                                elevated = false,
+                                contentPadding = PaddingValues(14.dp),
+                                verticalSpacing = 8.dp,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.dup_similar_group_count, group.items.size),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        "${group.minSimilarityPercent}%",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(group.items, key = { it.row.id }) { d ->
+                                        val isBest = d.row.id == group.bestId
+                                        val ticked = similarMarked[d.row.id] == true
+                                        val othersKept = group.items.count { it.row.id != d.row.id && similarMarked[it.row.id] != true }
+                                        Column(Modifier.width(132.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(
+                                                Modifier
+                                                    .size(124.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .border(
+                                                        width = if (isBest) 2.dp else 0.dp,
+                                                        color = if (isBest) MaterialTheme.colorScheme.primary else semantic.cardBorder,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                    )
+                                                    .clickable(enabled = onPreview != null) { onPreview?.invoke(d.row) }
+                                            ) {
+                                                AsyncImage(d.row.uri, d.row.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                                if (isBest) {
+                                                    Text(
+                                                        stringResource(R.string.dup_burst_best),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(4.dp)
+                                                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                            Text(d.row.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                            Text(
+                                                Formatter.formatShortFileSize(ctx, d.row.sizeBytes),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            if (d.protected) {
+                                                Text(
+                                                    if (d.isFavorite) "Favorite — kept" else "In album — kept",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            } else {
+                                                val canToggle = ticked || othersKept > 0
+                                                Row(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(enabled = canToggle) {
+                                                            val want = !ticked
+                                                            if (!want || othersKept > 0) similarMarked[d.row.id] = want
+                                                        },
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Checkbox(
+                                                        checked = ticked,
+                                                        onCheckedChange = { want -> if (!want || othersKept > 0) similarMarked[d.row.id] = want },
+                                                        enabled = canToggle,
+                                                    )
+                                                    Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val chosen = similarGroups.flatMap { it.items }.filter { similarMarked[it.row.id] == true }
+                    Button(
+                        onClick = { onTrash(chosen.map { it.row.uri }) },
+                        enabled = chosen.isNotEmpty(),
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = FarSpacing.screenPadding, vertical = 12.dp)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("similar_trash_button"),
                     ) {
                         Text(
                             "Move ${chosen.size} to Recently Deleted",

@@ -1,7 +1,9 @@
 package com.example.feature.onboarding
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -36,7 +34,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ import com.example.ui.glass.rememberGlass
 import com.example.ui.theme.FarMotion
 import com.example.ui.theme.FarSpacing
 import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.LocalSemanticColors
 import kotlinx.coroutines.launch
 
 /**
@@ -91,6 +93,7 @@ fun OnboardingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
+                    val semantic = LocalSemanticColors.current
                     when (page) {
                         0 -> Box(
                             Modifier
@@ -102,28 +105,36 @@ fun OnboardingScreen(
                         }
                         1 -> Box(
                             Modifier
-                                .size(116.dp)
-                                .glass(glass, RoundedCornerShape(30.dp), GlassKind.Chip),
+                                .widthIn(max = 264.dp)
+                                .fillMaxWidth()
+                                .height(172.dp)
+                                .glass(glass, RoundedCornerShape(26.dp), GlassKind.Chip)
+                                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(26.dp))
+                                .padding(6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                Icons.Outlined.PhotoCamera,
-                                contentDescription = null,
-                                modifier = Modifier.size(52.dp),
-                                tint = MaterialTheme.colorScheme.primary,
+                            Image(
+                                painter = painterResource(R.drawable.img_onboarding_camera),
+                                contentDescription = stringResource(R.string.onboarding_title_2),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
                             )
                         }
                         else -> Box(
                             Modifier
-                                .size(116.dp)
-                                .glass(glass, RoundedCornerShape(30.dp), GlassKind.Chip),
+                                .widthIn(max = 264.dp)
+                                .fillMaxWidth()
+                                .height(172.dp)
+                                .glass(glass, RoundedCornerShape(26.dp), GlassKind.Chip)
+                                .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(26.dp))
+                                .padding(6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                Icons.Outlined.LockOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(52.dp),
-                                tint = MaterialTheme.colorScheme.primary,
+                            Image(
+                                painter = painterResource(R.drawable.img_onboarding_privacy),
+                                contentDescription = stringResource(R.string.onboarding_title_3),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
                             )
                         }
                     }

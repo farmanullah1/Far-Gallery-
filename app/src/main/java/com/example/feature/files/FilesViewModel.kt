@@ -927,6 +927,13 @@ class FilesViewModel(app: Application) : AndroidViewModel(app), FilesActions {
         }
     }
 
+    suspend fun computeFolderSize(entry: FileEntry): FarResult<Pair<Int, Long>> = withContext(Dispatchers.IO) {
+        farCatching {
+            val t = tree ?: throw IllegalStateException("no active folder tree")
+            ops.computeFolderSizeBytes(t, entry.id)
+        }
+    }
+
     fun confirmRename(e: FileEntry, newName: String) {
         val t = tree ?: return
         if (newName.isBlank() || '/' in newName) {

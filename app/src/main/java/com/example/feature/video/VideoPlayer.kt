@@ -15,17 +15,21 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,7 +73,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,19 +117,24 @@ import com.example.ui.components.FarFilterPill
 import com.example.ui.feedback.ErrorAction
 import com.example.ui.feedback.ErrorCard
 import com.example.ui.feedback.ErrorInfo
+import com.example.ui.feedback.skeleton
 import com.example.ui.glass.GlassKind
 import com.example.ui.glass.glass
 import com.example.ui.theme.FarSpacing
+import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.findActivity
 import com.example.ui.glass.FarGlassState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private val speeds = listOf(0.5f, 1f, 1.5f, 2f)
 
@@ -665,6 +676,45 @@ object VideoTrimmer {
     }
 }
 
+object KeyframeStripExtractor {
+    suspend fun extractStrip(
+        ctx: Context,
+        uri: Uri,
+        durationMs: Long,
+        count: Int = 8,
+        targetHeightPx: Int = 96,
+    ): List<Bitmap> = withContext(Dispatchers.IO) {
+        val safeCount = count.coerceIn(2, 14)
+        val safeDur = durationMs.coerceAtLeast(1000L)
+        val mmr = MediaMetadataRetriever()
+        val frames = mutableListOf<Bitmap>()
+        try {
+            mmr.setDataSource(ctx, uri)
+            for (i in 0 until safeCount) {
+                if (!isActive) break
+                val fraction = (i + 0.5f) / safeCount.toFloat()
+                val timeUs = (fraction * safeDur * 1000f).toLong().coerceAtLeast(0L)
+                val raw = runCatching {
+                    mmr.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull() ?: continue
+                try {
+                    val scale = targetHeightPx.toFloat() / max(1, raw.height)
+                    val thumbW = (raw.width * scale).roundToInt().coerceIn(24, 160)
+                    val thumbH = targetHeightPx.coerceIn(24, 160)
+                    frames += Bitmap.createScaledBitmap(raw, thumbW, thumbH, true)
+                } finally {
+                    if (!raw.isRecycled) raw.recycle()
+                }
+            }
+        } catch (_: Throwable) {
+            // Return whatever frames were extracted cleanly
+        } finally {
+            runCatching { mmr.release() }
+        }
+        frames
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrimPanel(
@@ -673,11 +723,34 @@ fun TrimPanel(
     progress: Float?,
     onSave: (startMs: Long, endMs: Long, speed: Float, muteAudio: Boolean) -> Unit,
     onCancel: () -> Unit,
+    videoUri: Uri? = null,
 ) {
     var range by remember(durationMs) { mutableStateOf(0f..1f) }
     var speed by remember { mutableFloatStateOf(1f) }
     var muteAudio by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val semantic = LocalSemanticColors.current
     val safeDur = durationMs.coerceAtLeast(1000L)
+    var keyframes by remember(videoUri, safeDur) { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var stripLoading by remember(videoUri, safeDur) { mutableStateOf(videoUri != null) }
+
+    DisposableEffect(keyframes) {
+        val current = keyframes
+        onDispose {
+            current.forEach { if (!it.isRecycled) it.recycle() }
+        }
+    }
+    LaunchedEffect(videoUri, safeDur) {
+        if (videoUri == null) {
+            keyframes = emptyList()
+            stripLoading = false
+        } else {
+            stripLoading = true
+            keyframes = KeyframeStripExtractor.extractStrip(ctx, videoUri, safeDur, count = 8)
+            stripLoading = false
+        }
+    }
+
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
         Column(
             Modifier
@@ -688,6 +761,80 @@ fun TrimPanel(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(stringResource(R.string.video_trim_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            if (videoUri != null) {
+                Text(
+                    stringResource(R.string.video_trim_frames_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(0.75.dp, semantic.cardBorder, RoundedCornerShape(12.dp))
+                        .testTag("trim_keyframe_strip"),
+                ) {
+                    Row(Modifier.fillMaxSize()) {
+                        if (keyframes.isNotEmpty()) {
+                            keyframes.forEach { frame ->
+                                Image(
+                                    bitmap = frame.asImageBitmap(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                            }
+                        } else if (stripLoading) {
+                            repeat(8) {
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .skeleton(),
+                                )
+                            }
+                        } else {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                        }
+                    }
+                    val startFrac = range.start.coerceIn(0f, 1f)
+                    val endFrac = range.endInclusive.coerceIn(startFrac, 1f)
+                    if (startFrac > 0.01f) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxWidth(startFrac)
+                                .fillMaxHeight()
+                                .background(Color.Black.copy(alpha = 0.56f)),
+                        )
+                    }
+                    if (endFrac < 0.99f) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxWidth((1f - endFrac).coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(Color.Black.copy(alpha = 0.56f)),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = maxWidth * startFrac,
+                                end = maxWidth * (1f - endFrac).coerceIn(0f, 1f),
+                            )
+                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)),
+                    )
+                }
+            }
             RangeSlider(value = range, onValueChange = { range = it }, enabled = !busy)
             Text(
                 "${clock((range.start * safeDur).toLong())} – ${clock((range.endInclusive * safeDur).toLong())}",

@@ -108,6 +108,7 @@ object AssetAvailability {
         Index("contentUri"),
         Index("relativePath"),
         Index("sha256"),
+        Index(value = ["isTrashed", "dateTakenMs"]),
     ],
 )
 data class MediaAssetEntity(
@@ -127,6 +128,7 @@ data class MediaAssetEntity(
     val dateModifiedSec: Long = 0L,
     val lastSeenAt: Long = 0L,
     val availability: String = AssetAvailability.PRESENT,
+    val perceptualHash: Long? = null,
 )
 
 @Fts4(contentEntity = MediaAssetEntity::class)
@@ -617,6 +619,12 @@ interface MediaAssetDao {
     @Query("SELECT * FROM media_asset WHERE sha256 IS NOT NULL")
     suspend fun withSha256(): List<MediaAssetEntity>
 
+    @Query("UPDATE media_asset SET perceptualHash = :hash WHERE mediaStoreId = :id")
+    suspend fun updatePerceptualHash(id: Long, hash: Long)
+
+    @Query("SELECT * FROM media_asset WHERE perceptualHash IS NOT NULL AND isTrashed = 0")
+    suspend fun withPerceptualHashes(): List<MediaAssetEntity>
+
     @Query("SELECT mediaStoreId FROM media_asset WHERE capturedByFar = 1")
     suspend fun allIdsWithCapturedByFar(): List<Long>
 
@@ -886,7 +894,7 @@ interface ErrorLogDao {
         IdentityDocEntity::class,
         ErrorLogEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class FarDatabase : RoomDatabase() {
@@ -1146,7 +1154,14 @@ abstract class FarDatabase : RoomDatabase() {
             }
         }
 
-        const val CURRENT_VERSION = 7
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `media_asset` ADD COLUMN `perceptualHash` INTEGER")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_media_asset_isTrashed_dateTakenMs` ON `media_asset` (`isTrashed`, `dateTakenMs`)")
+            }
+        }
+
+        const val CURRENT_VERSION = 8
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1154,6 +1169,7 @@ abstract class FarDatabase : RoomDatabase() {
             MIGRATION_4_5,
             MIGRATION_5_6,
             MIGRATION_6_7,
+            MIGRATION_7_8,
         )
 
         fun get(ctx: Context): FarDatabase = instance ?: synchronized(this) {

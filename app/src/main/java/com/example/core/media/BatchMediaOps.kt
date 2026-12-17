@@ -15,6 +15,7 @@ import com.example.core.common.batch
 import com.example.core.common.farCatching
 import com.example.core.common.safeDecode
 import com.example.core.common.userTitle
+import com.example.feature.editor.EditState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -271,5 +272,53 @@ object BatchMediaOps {
                 dst.saveAttributes()
             }
         }
+    }
+
+    suspend fun applyRecipeBatch(
+        ctx: Context,
+        rows: List<MediaRow>,
+        recipe: EditState,
+        stripExif: Boolean,
+        onProgress: (done: Int, total: Int, currentName: String) -> Unit,
+    ): BatchOpSummary = withContext(Dispatchers.IO) {
+        val colorLook = recipe.withoutSpatialGeometryAndRedactions()
+        var succeeded = 0
+        var skipped = 0
+        var failed = 0
+        var firstErr: FarError? = null
+
+        rows.forEachIndexed { idx, row ->
+            currentCoroutineContext().ensureActive()
+            onProgress(idx, rows.size, row.name)
+            if (row.isVideo) {
+                skipped++
+                return@forEachIndexed
+            }
+            val loaded = com.example.feature.editor.EditorEngine.load(ctx, row.uri, 1920)
+            when (loaded) {
+                is FarResult.Err -> {
+                    failed++
+                    if (firstErr == null) firstErr = loaded.error
+                    LocalDiagnostics.recordEvent(ctx, loaded.error.code, "batch_apply_recipe", loaded.error.userTitle())
+                }
+                is FarResult.Ok -> {
+                    val previewBmp = loaded.value
+                    try {
+                        when (val saved = com.example.feature.editor.EditorEngine.saveCopy(ctx, row.uri, previewBmp, colorLook, 94, stripExif)) {
+                            is FarResult.Ok -> succeeded++
+                            is FarResult.Err -> {
+                                failed++
+                                if (firstErr == null) firstErr = saved.error
+                                LocalDiagnostics.recordEvent(ctx, saved.error.code, "batch_apply_recipe", saved.error.userTitle())
+                            }
+                        }
+                    } finally {
+                        if (!previewBmp.isRecycled) previewBmp.recycle()
+                    }
+                }
+            }
+        }
+        onProgress(rows.size, rows.size, "")
+        BatchOpSummary(succeeded = succeeded, skipped = skipped, failed = failed, firstError = firstErr)
     }
 }
